@@ -1490,9 +1490,11 @@ void FRenderer::renderJob(DriverApi& driver, LinearAllocatorArena& arena, FView&
     // FIXME: we should use 'vp' when rendering directly into the swapchain, but that's hard to
     //        know at this point. This will usually be the case when post-process is disabled.
     // FIXME: we probably should take the dynamic scaling into account too
-    // if MSAA is enabled, we end-up rendering in an intermediate buffer. This is the only case where
-    // "!hasPostProcess" doesn't guarantee rendering into the swapchain.
+    // If MSAA is enabled or the view is translucent, we end-up rendering in an intermediate
+    // buffer that is later blitted into the render target at 'vp' (see mightNeedFinalBlit
+    // below), so the color pass must use 'xvp' as its scissor.
     const bool useIntermediateBuffer = hasPostProcess || msaaOptions.enabled ||
+            blendModeTranslucent ||
             ssReflectionsOptions.enabled || hasScreenSpaceRefraction ||
             (isRenderingMultiview && engine.debug.stereo.
             combine_multiview_images);
