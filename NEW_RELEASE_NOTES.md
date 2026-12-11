@@ -7,3 +7,4 @@ appropriate header in [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 ## Release notes for next branch cut
 - filamat: completely remove the SRE variant bit [⚠️ **New Material Version**]
+- filament: fix the color pass scissor for translucent Views with post-processing disabled (the scene was clipped, or not drawn, when the viewport has an offset)
