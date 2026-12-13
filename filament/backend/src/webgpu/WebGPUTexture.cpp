@@ -288,7 +288,7 @@ WebGPUTexture::WebGPUTexture(wgpu::Texture texture, const SamplerType samplerTyp
           // have no layers, where Filament's depth is something else.
           mArrayLayerCount{ toArrayLayerCount(samplerType,
                   toTextureSize(samplerType, width, height, depth).depthOrArrayLayers) },
-          // takes one reference on the texture, see the declaration
+          // takes over the reference the import acquired, see the declaration
           mTexture{ std::move(texture) },
           mSwizzle{} {
     assert_invariant(mViewFormat != wgpu::TextureFormat::Undefined &&

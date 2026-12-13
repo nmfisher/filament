@@ -332,33 +332,18 @@ public:
          * The texture id is backend-specific:
          *   - OpenGL: GLuint texture ID
          *   - Metal: id<MTLTexture>
-         *   - WebGPU: a WGPUTexture, which must have been created on the Engine's WebGPU
-         *     device. On Emscripten, it is the value that Dawn's Emscripten bindings return for
-         *     the JS GPUTexture in WebGPU.importJsTexture(): a 32-bit Wasm pointer, not a small
-         *     table index, so treat it as unsigned.
+         *   - WebGPU: WGPUTexture (created on the Engine's WGPUDevice)
          *
          * With Metal, the id<MTLTexture> object should be cast to an intptr_t using
          * CFBridgingRetain to transfer ownership to Filament. Filament will release ownership of
          * the texture object when the Filament texture is destroyed.
          *
-         * With WebGPU, the import takes over one reference on the texture, and releases it when
-         * the Filament texture is destroyed. The texture itself stays owned by whoever created
-         * it, which keeps its own reference: on Emscripten, a GPUTexture.destroy() destroys the
-         * texture for Filament too. How to pass that reference:
-         *   - On Emscripten, pass the value returned by WebGPU.importJsTexture(gpuTexture). It
-         *     carries that one reference.
-         *   - On native builds, pass a handle that carries a reference you do not release
-         *     yourself, for example wgpu::Texture(tex).MoveToCHandle(): tex keeps its own
-         *     reference.
-         *   - Pass each handle to one import only. To import a texture twice, hand over two
-         *     references; on Emscripten, call WebGPU.importJsTexture() twice.
-         *   - A refused import panics; the reference is released on the way out.
-         *
-         * The texture's size, level count, format and sample count are read from the texture
-         * itself, and the builder's values are only warned about when they differ. In all cases
-         * the builder's width(), height(), depth(), levels() and format() are what the
-         * Texture getters getWidth(), getHeight(), getDepth(), getLevels() and getFormat()
-         * report, and the texture must be SAMPLEABLE.
+         * With WebGPU, pass a WGPUTexture carrying a reference transferred to Filament (e.g. via
+         * wgpuTextureAddRef or wgpu::Texture(tex).MoveToCHandle()), similar to Metal's
+         * CFBridgingRetain. Filament releases that reference when the Filament texture is
+         * destroyed. The texture's dimensions, mip count, sample count, and format are queried
+         * from the WGPUTexture (while Texture::getWidth(), getHeight(), getDepth(), getLevels(),
+         * and getFormat() still report the Builder's values), and the texture must be SAMPLEABLE.
          *
          * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~{.cpp}
          *  id <MTLTexture> metalTexture = ...
