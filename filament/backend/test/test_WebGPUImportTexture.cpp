@@ -178,8 +178,10 @@ void signalCallback(void* const user, AsyncCallStatus const status) {
     *static_cast<bool*>(user) = true;
 }
 
-// What the read-back of a sampling test must show.
+// What the read-back of a sampling test must show, and whether it ran at all. The driver runs
+// the callback before flushAndWait() returns.
 struct ReadBack {
+    bool callbackRan = false;
     // The color of every pixel, unless perColumn.
     RGBA color;
     // Whether the pixel of column x must show columnColor(x) instead.
@@ -404,6 +406,7 @@ protected:
                         RGBA const actual = pixels[i];
                         EXPECT_EQ(actual, expected) << "pixel " << i << " (column " << x << ")";
                     }
+                    readBack->callbackRan = true;
                     free(b);
                 },
                 &readBack);
@@ -412,6 +415,8 @@ protected:
         api.commit(swapChain);
         api.endFrame(0);
         flushAndWait();
+        // The checks above only run if the callback ran: a skipped read-back must not pass.
+        EXPECT_TRUE(readBack.callbackRan) << "the readPixels() callback didn't run";
     }
 
     // The imported 2D texture must show the color of the column of each pixel.
