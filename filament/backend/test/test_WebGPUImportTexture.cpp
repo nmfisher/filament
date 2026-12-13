@@ -26,6 +26,7 @@
 
 #include <backend/DriverEnums.h>
 #include <backend/Handle.h>
+#include <private/backend/BackendUtils.h>
 
 #include <gtest/gtest.h>
 #include <webgpu/webgpu_cpp.h>
@@ -204,11 +205,22 @@ TEST(ToFilamentTextureFormat, IsTheInverseOfToWGPUTextureFormat) {
     }
 }
 
-TEST(ToFilamentTextureFormat, PicksTheFirstFilamentFormatOfAGroup) {
-    // RGB8 and RGBA8 are both RGBA8Unorm, and RGB16F and RGBA16F are both RGBA16Float: the first
-    // one of each group is the one picked, so that the result is stable.
-    EXPECT_EQ(toFilamentTextureFormat(wgpu::TextureFormat::RGBA8Unorm), TextureFormat::RGB8);
-    EXPECT_EQ(toFilamentTextureFormat(wgpu::TextureFormat::RGBA16Float), TextureFormat::RGB16F);
+TEST(ToFilamentTextureFormat, PrefersTheFilamentFormatWithAsManyChannels) {
+    // RGB8 and RGBA8 are both RGBA8Unorm, and RGB16F and RGBA16F are both RGBA16Float: the
+    // 4-channel one of each group is the one picked, so that an imported texture keeps its alpha.
+    for (wgpu::TextureFormat const wgpuFormat: { wgpu::TextureFormat::RGBA8Unorm,
+             wgpu::TextureFormat::RGBA8UnormSrgb, wgpu::TextureFormat::RGBA8Snorm,
+             wgpu::TextureFormat::RGBA8Uint, wgpu::TextureFormat::RGBA8Sint,
+             wgpu::TextureFormat::RGBA16Float, wgpu::TextureFormat::RGBA16Uint,
+             wgpu::TextureFormat::RGBA16Sint, wgpu::TextureFormat::RGBA32Float,
+             wgpu::TextureFormat::RGBA32Uint, wgpu::TextureFormat::RGBA32Sint }) {
+        TextureFormat const format = toFilamentTextureFormat(wgpuFormat);
+        EXPECT_EQ(getFormatComponentCount(format), 4u)
+                << "WebGPU format " << static_cast<uint32_t>(wgpuFormat);
+        EXPECT_EQ(toWGPUTextureFormat(format), wgpuFormat);
+    }
+    EXPECT_EQ(toFilamentTextureFormat(wgpu::TextureFormat::RGBA8Unorm), TextureFormat::RGBA8);
+    EXPECT_EQ(toFilamentTextureFormat(wgpu::TextureFormat::RGBA16Float), TextureFormat::RGBA16F);
     // Formats that a single Filament format maps to are found back exactly.
     EXPECT_EQ(toFilamentTextureFormat(wgpu::TextureFormat::R8Unorm), TextureFormat::R8);
     EXPECT_EQ(toFilamentTextureFormat(wgpu::TextureFormat::Depth32Float), TextureFormat::DEPTH32F);

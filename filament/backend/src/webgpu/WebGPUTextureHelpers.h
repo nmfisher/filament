@@ -312,8 +312,9 @@ namespace filament::backend {
  *
  * This is the inverse of toWGPUTextureFormat() for every WebGPU format that one maps to.
  * Several Filament formats can map to the same WebGPU format (e.g. RGB8 and RGBA8 are both
- * RGBA8Unorm), in which case the first one in TextureFormat is returned, so that the result is
- * stable.
+ * RGBA8Unorm), in which case the one with as many channels as the WebGPU format is returned
+ * (RGBA8 rather than RGB8), so that the result is stable and an imported texture isn't
+ * described as having fewer channels than it has.
  *
  * @return TextureFormat::UNUSED if no Filament format maps to the given WebGPU format, which is
  *         the case for e.g. BGRA8Unorm or RGBA16Unorm.
@@ -349,18 +350,19 @@ namespace filament::backend {
             return TextureFormat::RGB9_E5;
         case wgpu::TextureFormat::Depth16Unorm:
             return TextureFormat::DEPTH16;
-        // RGB8, SRGB8, RGB8_SNORM, RGB8UI, RGB8I and RGB16F, RGB16UI, RGB16I, RGB32F, RGB32UI,
-        // RGB32I come before RGBA8 etc. in TextureFormat and map to the same WebGPU formats.
+        // RGBA8 etc. come after RGB8, SRGB8, RGB8_SNORM, RGB8UI and RGB8I in TextureFormat and
+        // map to the same WebGPU formats: the 4-channel one is picked, as the WebGPU format
+        // has 4 channels.
         case wgpu::TextureFormat::RGBA8Unorm:
-            return TextureFormat::RGB8;
+            return TextureFormat::RGBA8;
         case wgpu::TextureFormat::RGBA8UnormSrgb:
-            return TextureFormat::SRGB8;
+            return TextureFormat::SRGB8_A8;
         case wgpu::TextureFormat::RGBA8Snorm:
-            return TextureFormat::RGB8_SNORM;
+            return TextureFormat::RGBA8_SNORM;
         case wgpu::TextureFormat::RGBA8Uint:
-            return TextureFormat::RGB8UI;
+            return TextureFormat::RGBA8UI;
         case wgpu::TextureFormat::RGBA8Sint:
-            return TextureFormat::RGB8I;
+            return TextureFormat::RGBA8I;
         case wgpu::TextureFormat::Depth24Plus:
             return TextureFormat::DEPTH24;
         case wgpu::TextureFormat::R32Float:
@@ -385,24 +387,26 @@ namespace filament::backend {
             return TextureFormat::DEPTH24_STENCIL8;
         case wgpu::TextureFormat::Depth32FloatStencil8:
             return TextureFormat::DEPTH32F_STENCIL8;
+        // Same as RGBA8 above: RGBA16F etc. come after RGB16F etc.
         case wgpu::TextureFormat::RGBA16Float:
-            return TextureFormat::RGB16F;
+            return TextureFormat::RGBA16F;
         case wgpu::TextureFormat::RGBA16Uint:
-            return TextureFormat::RGB16UI;
+            return TextureFormat::RGBA16UI;
         case wgpu::TextureFormat::RGBA16Sint:
-            return TextureFormat::RGB16I;
+            return TextureFormat::RGBA16I;
         case wgpu::TextureFormat::RG32Float:
             return TextureFormat::RG32F;
         case wgpu::TextureFormat::RG32Uint:
             return TextureFormat::RG32UI;
         case wgpu::TextureFormat::RG32Sint:
             return TextureFormat::RG32I;
+        // Same as RGBA8 above: RGBA32F etc. come after RGB32F etc.
         case wgpu::TextureFormat::RGBA32Float:
-            return TextureFormat::RGB32F;
+            return TextureFormat::RGBA32F;
         case wgpu::TextureFormat::RGBA32Uint:
-            return TextureFormat::RGB32UI;
+            return TextureFormat::RGBA32UI;
         case wgpu::TextureFormat::RGBA32Sint:
-            return TextureFormat::RGB32I;
+            return TextureFormat::RGBA32I;
         case wgpu::TextureFormat::EACR11Unorm:
             return TextureFormat::EAC_R11;
         case wgpu::TextureFormat::EACR11Snorm:
