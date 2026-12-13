@@ -356,8 +356,9 @@ public:
          *
          * The texture's size, level count, format and sample count are read from the texture
          * itself, and the builder's values are only warned about when they differ. In all cases
-         * the builder's width() and height() are what Texture::getWidth() and
-         * Texture::getHeight() report, and the texture must be SAMPLEABLE.
+         * the builder's width(), height(), depth(), levels() and format() are what the
+         * Texture getters getWidth(), getHeight(), getDepth(), getLevels() and getFormat()
+         * report, and the texture must be SAMPLEABLE.
          *
          * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~{.cpp}
          *  id <MTLTexture> metalTexture = ...
