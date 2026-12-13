@@ -183,9 +183,9 @@ void signalCallback(void* const user, AsyncCallStatus const status) {
 struct ReadBack {
     bool callbackRan = false;
     // The color of every pixel, unless perColumn.
-    RGBA color;
+    RGBA color{};
     // Whether the pixel of column x must show columnColor(x) instead.
-    bool perColumn;
+    bool perColumn = false;
 };
 
 } // namespace
@@ -454,12 +454,14 @@ TEST_F(WebGPUImportTexture, ImportedTextureOutlivesTheImporter) {
             createTexture(device, "texture_imported_by_the_test", wgpu::TextureDimension::e2D);
     fillColumnColors(device, external);
 
-    // The import takes over the reference that handleCarryingAReference() hands over: once the
-    // import has run, the importer can release its own reference and the texture stays alive.
+    // The import takes over the reference that handleCarryingAReference() hands over. The
+    // importer releases its own reference right away, before the driver thread has run the
+    // import: the texture must stay alive on the handed-over reference alone, before and while
+    // the import runs.
     Handle<HwTexture> const imported =
             importTexture(external, SamplerType::SAMPLER_2D, /* depth = */ 1);
-    flushAndWait();
     external = nullptr;
+    flushAndWait();
 
     expectSampledColumnColors(imported);
 }
@@ -574,17 +576,20 @@ TEST_F(WebGPUImportTexture, ImportedCubemapShowsTheFirstCubeOnly) {
 TEST_F(WebGPUImportTexture, ImportedCubeArrayIsSampled) {
     SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
 
+    // Three cubes: an out-of-range cube index is clamped to the last cube, so with two cubes a
+    // wrong index would land on the last one and could not be told from a correct one.
     wgpu::Device const& device = getWebGPUDevice();
     wgpu::Texture const external = createTexture(device, "a_cube_array_imported_by_the_test",
-            wgpu::TextureDimension::e2D, kSize, 12);
-    fillLayerColors(device, external, 12);
+            wgpu::TextureDimension::e2D, kSize, 18);
+    fillLayerColors(device, external, 18);
 
     Handle<HwTexture> const imported =
-            importTexture(external, SamplerType::SAMPLER_CUBEMAP_ARRAY, /* cubes = */ 2);
+            importTexture(external, SamplerType::SAMPLER_CUBEMAP_ARRAY, /* cubes = */ 3);
 
-    // The second cube's +Z face, the fifth of its six layers: the view must cover both cubes.
+    // Cube 1's +Z face, its fifth layer: layer 1 x 6 + 4 = 10. The fourth coordinate is the cube
+    // index, not the layer.
     expectSampledLayerColor(imported, SamplerType::SAMPLER_CUBEMAP_ARRAY,
-            "vec4(0.0, 0.0, 1.0, 10.0)", 10);
+            "vec4(0.0, 0.0, 1.0, 1.0)", 10);
 }
 
 
