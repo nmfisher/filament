@@ -48,17 +48,12 @@ public:
     /**
      * Wraps a texture that already exists (see Driver::importTexture) as a Filament texture, and
      * creates its default texture view. The texture is not created, and none of its properties can
-     * be changed: the descriptor parameters must describe it as it is. On native builds,
-     * WebGPUDriver::importTextureCommon() checks them against the texture before calling this; on
-     * Emscripten it takes them as given (the emdawnwebgpu port defines the texture getters too,
-     * but the Emscripten path doesn't call them).
+     * be changed: the descriptor parameters must describe it as it is.
+     * WebGPUDriver::importTextureCommon() checks them against the texture before calling this.
      *
-     * @param texture the texture to wrap, carrying the one reference that the import takes over
-     *                (see Texture::Builder::import()): this object releases it in the destructor,
-     *                which balances the release done by the wgpu::Texture. The texture itself
-     *                stays governed by its creator, which holds its own reference: natively the
-     *                owner of the WGPUTexture, on Emscripten the JS GPUTexture, whose
-     *                GPUTexture.destroy() destroys the texture for Filament as well.
+     * @param texture the texture to wrap. The constructor takes ownership of the passed
+     *                wgpu::Texture reference (see Texture::Builder::import()) and derives the
+     *                format and usage from the texture.
      * @param float32Filterable whether the device has the Float32Filterable feature. The create
      *                constructor queries it from the device to pick the mipmap generation strategy.
      */

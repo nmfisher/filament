@@ -848,29 +848,14 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
         const SamplerType target, uint8_t levels, TextureFormat format, uint8_t samples,
         uint32_t width, uint32_t height, uint32_t depth, const TextureUsage usage,
         const bool asynchronous, utils::ImmutableCString&& tag) {
-    // The id is a WGPUTexture (see Texture::Builder::import()): a pointer to Dawn's texture
-    // object on native builds, and on Emscripten the key that WebGPU.importJsTexture() returned
-    // for the GPUTexture, which is the WGPUTexture there as well.
     if (id == 0) {
-        PANIC_PRECONDITION("importTexture: the id is 0, i.e. a null WGPUTexture handle");
+        PANIC_PRECONDITION("importTexture: null WGPUTexture handle");
     }
-    // The import takes over the one reference that the id carries, which the wgpu::Texture held
-    // by WebGPUTexture releases in its destructor. The creator keeps its own reference and stays
-    // in control of the texture. A refused import panics below, and this object releases the
-    // reference while unwinding.
+    // Adopt the caller-provided reference; released by WebGPUTexture on destruction
+    // (or on unwind if validation below panics).
     wgpu::Texture texture = wgpu::Texture::Acquire(reinterpret_cast<WGPUTexture>(id));
 
-#if defined(__EMSCRIPTEN__)
-    // The parameters are taken as given, as the other backends do: only the format is checked,
-    // and the checks of the native path below aren't run here. That isn't because the texture
-    // can't be queried: emdawnwebgpu defines the texture getters too (wgpuTextureGetFormat() and
-    // the other wgpuTextureGet*(), in its JS library, where they read the properties of the JS
-    // GPUTexture on each call).
-    FILAMENT_CHECK_PRECONDITION(toWGPUTextureFormat(format) != wgpu::TextureFormat::Undefined)
-            << "importTexture: the texture format " << static_cast<uint32_t>(format)
-            << " has no WebGPU equivalent";
-#else
-    // Trust the texture, not the caller: its properties are taken from the texture itself, and a
+    // Trust the texture, not the caller: its properties are read from the texture itself, and a
     // parameter that disagrees only produces a warning.
 
     // A view must have a dimension compatible with the texture's, and Filament has no 1D texture.
@@ -937,13 +922,13 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
     wgpu::TextureUsage const missingUsage =
             fToWGPUTextureUsage(usage, format, samples, false, false, false) & ~texture.GetUsage();
     if (missingUsage != wgpu::TextureUsage::None) {
-        FWGPU_LOGW << "importTexture: the Filament usage 0x" << utils::io::hex
-                   << static_cast<uint64_t>(usage) << " needs WebGPU usage flags 0x"
+        // io::hex prints the 0x prefix itself.
+        FWGPU_LOGW << "importTexture: the Filament usage " << utils::io::hex
+                   << static_cast<uint64_t>(usage) << " needs WebGPU usage flags "
                    << static_cast<uint64_t>(missingUsage)
-                   << " that the WebGPU texture doesn't have (it has 0x"
+                   << " that the WebGPU texture doesn't have (it has "
                    << static_cast<uint64_t>(texture.GetUsage()) << ")" << utils::io::dec;
     }
-#endif
 
     constructHandle<WebGPUTexture>(textureHandle, std::move(texture), target, levels, format,
             samples, width, height, depth, usage,

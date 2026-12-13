@@ -183,37 +183,6 @@ bool isTransientUsage(wgpu::TextureUsage usage) {
     }
 }
 
-// The properties of an imported texture that the create constructor derives from the Filament
-// parameters and the device, and that come from the texture itself instead, since it exists
-// already. On Emscripten they are derived from the Filament parameters as in the create path
-// (without the device, which isn't needed for that), although emdawnwebgpu defines the texture
-// getters too: wgpuTextureGetFormat() and wgpuTextureGetUsage() read the properties of the JS
-// GPUTexture on each call.
-
-[[nodiscard]] inline wgpu::TextureFormat importedTextureFormat(wgpu::Texture const& texture,
-        wgpu::TextureFormat const viewFormat) {
-#if defined(__EMSCRIPTEN__)
-    (void) texture;
-    return viewFormat;
-#else
-    return texture.GetFormat();
-#endif
-}
-
-[[nodiscard]] inline wgpu::TextureUsage importedTextureUsage(wgpu::Texture const& texture,
-        TextureUsage const fUsage, TextureFormat const fFormat, uint8_t const samples) {
-#if defined(__EMSCRIPTEN__)
-    (void) texture;
-    return fToWGPUTextureUsage(fUsage, fFormat, samples, false, false, false);
-#else
-    (void) fUsage;
-    (void) fFormat;
-    (void) samples;
-    // The texture's own usage: nothing can be added to it, and a view can't exceed it.
-    return texture.GetUsage();
-#endif
-}
-
 } // namespace
 
 WebGPUTexture::WebGPUTexture(const SamplerType samplerType, const uint8_t levels,
@@ -304,10 +273,13 @@ WebGPUTexture::WebGPUTexture(wgpu::Texture texture, const SamplerType samplerTyp
           mViewFormat{ toWGPUTextureFormat(format) },
           mMipmapGenerationStrategy{ determineMipmapGenerationStrategy(mViewFormat, samplerType,
                   samples, levels, float32Filterable) },
-          mWebGPUFormat{ importedTextureFormat(texture, mViewFormat) },
+          // The format and the usage come from the texture itself, which exists already, where
+          // the create constructor derives them from the Filament parameters and the device. The
+          // usage is the texture's own: nothing can be added to it, and a view can't exceed it.
+          mWebGPUFormat{ texture.GetFormat() },
           mAspect{ fToWGPUTextureViewAspect(usage, format) },
-          mWebGPUUsage{ importedTextureUsage(texture, usage, format, samples) },
-          mViewUsage{ importedTextureUsage(texture, usage, format, samples) },
+          mWebGPUUsage{ texture.GetUsage() },
+          mViewUsage{ texture.GetUsage() },
           mDimension{ toWebGPUTextureViewDimension(samplerType) },
           mBlockWidth{ filament::backend::getBlockWidth(format) },
           mBlockHeight{ filament::backend::getBlockHeight(format) },

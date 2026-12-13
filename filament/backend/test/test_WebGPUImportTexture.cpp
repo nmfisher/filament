@@ -318,9 +318,9 @@ protected:
     // Imports `texture` as a Filament texture of type `target`, kSize x kSize, with `depth` as
     // the builder's depth(): the number of array layers, slices or cubes, 1 for a cubemap.
     Handle<HwTexture> importTexture(wgpu::Texture const& texture, SamplerType const target,
-            uint32_t const depth) {
+            uint32_t const depth, TextureUsage const usage = TextureUsage::SAMPLEABLE) {
         return addCleanup(getDriverApi().importTexture(handleCarryingAReference(texture), target, 1,
-                TextureFormat::RGBA8, 1, kSize, kSize, depth, TextureUsage::SAMPLEABLE));
+                TextureFormat::RGBA8, 1, kSize, kSize, depth, usage));
     }
 
     // Renders a full-screen triangle that samples `texture` at `coordinates` (see
@@ -443,6 +443,23 @@ TEST_F(WebGPUImportTexture, ImportedTextureOutlivesTheImporter) {
             importTexture(external, SamplerType::SAMPLER_2D, /* depth = */ 1);
     flushAndWait();
     external = nullptr;
+
+    expectSampledColumnColors(imported);
+}
+
+TEST_F(WebGPUImportTexture, ImportedTextureWithDefaultUsageIsSampled) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture const external =
+            createTexture(device, "texture_imported_by_the_test", wgpu::TextureDimension::e2D);
+    fillColumnColors(device, external);
+
+    // TextureUsage::DEFAULT is what the builder's usage() resolves to for an import. Its
+    // UPLOADABLE maps to RenderAttachment, which the texture doesn't have: the view's usage must
+    // be the texture's own, not the one derived from the Filament usage (the import warns).
+    Handle<HwTexture> const imported = importTexture(external, SamplerType::SAMPLER_2D,
+            /* depth = */ 1, TextureUsage::DEFAULT);
 
     expectSampledColumnColors(imported);
 }

@@ -354,11 +354,10 @@ public:
          *     references; on Emscripten, call WebGPU.importJsTexture() twice.
          *   - A refused import panics; the reference is released on the way out.
          *
-         * On native builds, the texture's size, level count, format and sample count are read
-         * from the texture itself, and the builder's values are only warned about when they
-         * differ; on Emscripten they are taken as given and must be correct. In all cases the
-         * builder's width() and height() are what Texture::getWidth() and Texture::getHeight()
-         * report, and the texture must be SAMPLEABLE.
+         * The texture's size, level count, format and sample count are read from the texture
+         * itself, and the builder's values are only warned about when they differ. In all cases
+         * the builder's width() and height() are what Texture::getWidth() and
+         * Texture::getHeight() report, and the texture must be SAMPLEABLE.
          *
          * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~{.cpp}
          *  id <MTLTexture> metalTexture = ...
