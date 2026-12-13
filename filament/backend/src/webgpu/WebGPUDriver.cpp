@@ -860,8 +860,11 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
     wgpu::Texture const texture{ reinterpret_cast<WGPUTexture>(id) };
 
 #if defined(__EMSCRIPTEN__)
-    // emdawnwebgpu implements a texture as a JS object without any Wasm-side state: it can't be
-    // queried, so the parameters are taken as given, as the other backends do.
+    // The parameters are taken as given, as the other backends do: only the format is checked,
+    // and the checks of the native path below aren't run here. That isn't because the texture
+    // can't be queried: emdawnwebgpu defines the texture getters too (wgpuTextureGetFormat() and
+    // the other wgpuTextureGet*(), in its JS library, where they read the properties of the JS
+    // GPUTexture on each call).
     FILAMENT_CHECK_PRECONDITION(toWGPUTextureFormat(format) != wgpu::TextureFormat::Undefined)
             << "importTexture: the texture format " << static_cast<uint32_t>(format)
             << " has no WebGPU equivalent";

@@ -48,8 +48,10 @@ public:
     /**
      * Wraps a texture that already exists (see Driver::importTexture) as a Filament texture, and
      * creates its default texture view. The texture is not created, and none of its properties can
-     * be changed: the descriptor parameters must describe it as it is. Where the texture can be
-     * queried, WebGPUDriver::importTextureCommon() checks them before calling this.
+     * be changed: the descriptor parameters must describe it as it is. On native builds,
+     * WebGPUDriver::importTextureCommon() checks them against the texture before calling this; on
+     * Emscripten it takes them as given (the emdawnwebgpu port defines the texture getters too,
+     * but the Emscripten path doesn't call them).
      *
      * @param texture the texture to wrap. One reference is taken on it for the lifetime of this
      *                object, which balances the release done by the wgpu::Texture in the

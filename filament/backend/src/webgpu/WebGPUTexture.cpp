@@ -184,10 +184,11 @@ bool isTransientUsage(wgpu::TextureUsage usage) {
 }
 
 // The properties of an imported texture that the create constructor derives from the Filament
-// parameters and the device, and that must come from the texture itself instead, since it exists
-// already. emdawnwebgpu implements a texture as a JS object without any Wasm-side state: there
-// the texture can't be queried, and they are derived from the Filament parameters as in the
-// create path (without the device, which isn't needed for that).
+// parameters and the device, and that come from the texture itself instead, since it exists
+// already. On Emscripten they are derived from the Filament parameters as in the create path
+// (without the device, which isn't needed for that), although emdawnwebgpu defines the texture
+// getters too: wgpuTextureGetFormat() and wgpuTextureGetUsage() read the properties of the JS
+// GPUTexture on each call.
 
 [[nodiscard]] inline wgpu::TextureFormat importedTextureFormat(wgpu::Texture const& texture,
         wgpu::TextureFormat const viewFormat) {

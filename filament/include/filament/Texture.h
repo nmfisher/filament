@@ -344,11 +344,11 @@ public:
          * With WebGPU, the texture stays owned by whoever created it: Filament takes a single
          * reference on it for the lifetime of the Filament texture, and releases it when the
          * Filament texture is destroyed. On Emscripten, a GPUTexture.destroy() destroys the
-         * texture for Filament too. The texture's size, level count, format and sample count are
-         * read from the texture itself where the backend can query it (all native builds), and the
-         * builder's values are only warned about when they differ; on Emscripten they can't be
-         * queried and must be correct. In all cases the builder's width() and height() are what
-         * Texture::getWidth() and Texture::getHeight() report, and the texture must be SAMPLEABLE.
+         * texture for Filament too. On native builds, the texture's size, level count, format and
+         * sample count are read from the texture itself, and the builder's values are only warned
+         * about when they differ; on Emscripten they are taken as given and must be correct. In
+         * all cases the builder's width() and height() are what Texture::getWidth() and
+         * Texture::getHeight() report, and the texture must be SAMPLEABLE.
          *
          * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~{.cpp}
          *  id <MTLTexture> metalTexture = ...
