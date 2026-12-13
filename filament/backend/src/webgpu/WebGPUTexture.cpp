@@ -36,6 +36,7 @@
 #endif
 
 #include <cstdint>
+#include <utility>
 
 namespace filament::backend {
 
@@ -182,6 +183,36 @@ bool isTransientUsage(wgpu::TextureUsage usage) {
     }
 }
 
+// The properties of an imported texture that the create constructor derives from the Filament
+// parameters and the device, and that must come from the texture itself instead, since it exists
+// already. emdawnwebgpu implements a texture as a JS object without any Wasm-side state: there
+// the texture can't be queried, and they are derived from the Filament parameters as in the
+// create path (without the device, which isn't needed for that).
+
+[[nodiscard]] inline wgpu::TextureFormat importedTextureFormat(wgpu::Texture const& texture,
+        wgpu::TextureFormat const viewFormat) {
+#if defined(__EMSCRIPTEN__)
+    (void) texture;
+    return viewFormat;
+#else
+    return texture.GetFormat();
+#endif
+}
+
+[[nodiscard]] inline wgpu::TextureUsage importedTextureUsage(wgpu::Texture const& texture,
+        TextureUsage const fUsage, TextureFormat const fFormat, uint8_t const samples) {
+#if defined(__EMSCRIPTEN__)
+    (void) texture;
+    return fToWGPUTextureUsage(fUsage, fFormat, samples, false, false, false);
+#else
+    (void) fUsage;
+    (void) fFormat;
+    (void) samples;
+    // The texture's own usage: nothing can be added to it, and a view can't exceed it.
+    return texture.GetUsage();
+#endif
+}
+
 } // namespace
 
 WebGPUTexture::WebGPUTexture(const SamplerType samplerType, const uint8_t levels,
@@ -260,25 +291,54 @@ WebGPUTexture::WebGPUTexture(const SamplerType samplerType, const uint8_t levels
     mTexture = device.CreateTexture(&textureDescriptor);
     FILAMENT_CHECK_POSTCONDITION(mTexture)
             << "Failed to create texture for " << textureDescriptor.label;
+    initDefaultTextureView();
+}
+
+WebGPUTexture::WebGPUTexture(wgpu::Texture texture, const SamplerType samplerType,
+        const uint8_t levels, const TextureFormat format, const uint8_t samples,
+        const uint32_t width, const uint32_t height, const uint32_t depth, const TextureUsage usage,
+        const bool float32Filterable, const bool asynchronous) noexcept
+        : HwTexture{ samplerType, levels, samples, width, height, depth, format, usage,
+              asynchronous },
+          mViewFormat{ toWGPUTextureFormat(format) },
+          mMipmapGenerationStrategy{ determineMipmapGenerationStrategy(mViewFormat, samplerType,
+                  samples, levels, float32Filterable) },
+          mWebGPUFormat{ importedTextureFormat(texture, mViewFormat) },
+          mAspect{ fToWGPUTextureViewAspect(usage, format) },
+          mWebGPUUsage{ importedTextureUsage(texture, usage, format, samples) },
+          mViewUsage{ importedTextureUsage(texture, usage, format, samples) },
+          mDimension{ toWebGPUTextureViewDimension(samplerType) },
+          mBlockWidth{ filament::backend::getBlockWidth(format) },
+          mBlockHeight{ filament::backend::getBlockHeight(format) },
+          mArrayLayerCount{ toArrayLayerCount(samplerType, depth) },
+          // takes one reference on the texture, see the declaration
+          mTexture{ std::move(texture) },
+          mSwizzle{} {
+    assert_invariant(mViewFormat != wgpu::TextureFormat::Undefined &&
+                     "The format of an imported texture must have a WebGPU equivalent");
+    initDefaultTextureView();
+}
+
+void WebGPUTexture::initDefaultTextureView() noexcept {
     mDefaultTextureView = makeTextureView(mDefaultMipLevel, levels, mDefaultBaseArrayLayer,
-            mArrayLayerCount, toWebGPUTextureViewDimension(samplerType));
+            mArrayLayerCount, toWebGPUTextureViewDimension(target));
     FILAMENT_CHECK_POSTCONDITION(mDefaultTextureView)
-            << "Failed to create default texture view for " << textureDescriptor.label;
+            << "Failed to create default texture view for " << getUserTextureLabel(target);
 #if FWGPU_ENABLED(FWGPU_PRINT_SYSTEM)
     if (mViewFormat != mWebGPUFormat) {
         std::stringstream viewFormatStream;
         viewFormatStream << mViewFormat;
         std::stringstream textureFormatStream;
         textureFormatStream << mWebGPUFormat;
-        FWGPU_LOGD << "Texture '" << textureDescriptor.label << "' has view format "
+        FWGPU_LOGD << "Texture '" << getUserTextureLabel(target) << "' has view format "
                    << viewFormatStream.str() << " and texture format " << textureFormatStream.str();
     }
 #endif
 #if FWGPU_ENABLED(FWGPU_DEBUG_BIND_GROUPS)
     FWGPU_LOGD << "WebGPUTexture: wgpu handle " << mTexture.Get()
-               << " samplerType:" << to_string(samplerType)
-               << " usage flags:" << filamentTextureUsageFlagsToString(usage)
-               << " " << webGPUTextureToString(mTexture);
+               << " samplerType:" << to_string(target)
+               << " usage flags:" << filamentTextureUsageFlagsToString(usage) << " "
+               << webGPUTextureToString(mTexture);
 #endif
 }
 

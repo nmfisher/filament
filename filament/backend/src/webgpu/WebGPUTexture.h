@@ -46,6 +46,24 @@ public:
             bool asynchronous = false) noexcept;
 
     /**
+     * Wraps a texture that already exists (see Driver::importTexture) as a Filament texture, and
+     * creates its default texture view. The texture is not created, and none of its properties can
+     * be changed: the descriptor parameters must describe it as it is. Where the texture can be
+     * queried, WebGPUDriver::importTextureCommon() checks them before calling this.
+     *
+     * @param texture the texture to wrap. One reference is taken on it for the lifetime of this
+     *                object, which balances the release done by the wgpu::Texture in the
+     *                destructor. The texture itself stays governed by its creator, which keeps its
+     *                own reference: natively the owner of the WGPUTexture, on Emscripten the JS
+     *                GPUTexture, which a GPUTexture.destroy() destroys for Filament as well.
+     * @param float32Filterable whether the device has the Float32Filterable feature. The create
+     *                constructor queries it from the device to pick the mipmap generation strategy.
+     */
+    WebGPUTexture(wgpu::Texture texture, SamplerType, uint8_t levels, TextureFormat,
+            uint8_t samples, uint32_t width, uint32_t height, uint32_t depth, TextureUsage,
+            bool float32Filterable, bool asynchronous = false) noexcept;
+
+    /**
      * Creates a "Filament Texture View", where the underlying texture is the same as the source,
      * but the view elements differ
      */
@@ -145,6 +163,10 @@ private:
     wgpu::Texture mMsaaSidecarTexture = nullptr;
     // an undefined mSwizzle means that is not a swizzle view
     wgpu::TextureComponentSwizzle mSwizzle{};
+
+    // Creates the default texture view of mTexture. The last step of both the create and the
+    // import constructor, once mTexture is set.
+    void initDefaultTextureView() noexcept;
 
     [[nodiscard]] wgpu::TextureView makeTextureView(const uint8_t& baseLevel,
             const uint8_t& levelCount, const uint32_t& baseArrayLayer,

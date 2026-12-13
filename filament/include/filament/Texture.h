@@ -332,10 +332,23 @@ public:
          * The texture id is backend-specific:
          *   - OpenGL: GLuint texture ID
          *   - Metal: id<MTLTexture>
+         *   - WebGPU: a WGPUTexture, which must have been created on the Engine's WebGPU
+         *     device. On Emscripten, it is the integer that Dawn's Emscripten bindings return for
+         *     the JS GPUTexture in WebGPU.importJsTexture(), i.e. its index in the JS-object
+         *     handle table.
          *
          * With Metal, the id<MTLTexture> object should be cast to an intptr_t using
          * CFBridgingRetain to transfer ownership to Filament. Filament will release ownership of
          * the texture object when the Filament texture is destroyed.
+         *
+         * With WebGPU, the texture stays owned by whoever created it: Filament takes a single
+         * reference on it for the lifetime of the Filament texture, and releases it when the
+         * Filament texture is destroyed. On Emscripten, a GPUTexture.destroy() destroys the
+         * texture for Filament too. The texture's size, level count, format and sample count are
+         * read from the texture itself where the backend can query it (all native builds), and the
+         * builder's values are only warned about when they differ; on Emscripten they can't be
+         * queried and must be correct. In all cases the builder's width() and height() are what
+         * Texture::getWidth() and Texture::getHeight() report, and the texture must be SAMPLEABLE.
          *
          * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~{.cpp}
          *  id <MTLTexture> metalTexture = ...

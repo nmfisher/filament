@@ -306,6 +306,212 @@ namespace filament::backend {
     }
 }
 
+/**
+ * The Filament texture format of a WebGPU texture format, for textures that already exist (see
+ * Driver::importTexture).
+ *
+ * This is the inverse of toWGPUTextureFormat() for every WebGPU format that one maps to.
+ * Several Filament formats can map to the same WebGPU format (e.g. RGB8 and RGBA8 are both
+ * RGBA8Unorm), in which case the first one in TextureFormat is returned, so that the result is
+ * stable.
+ *
+ * @return TextureFormat::UNUSED if no Filament format maps to the given WebGPU format, which is
+ *         the case for e.g. BGRA8Unorm or RGBA16Unorm.
+ */
+[[nodiscard]] constexpr TextureFormat toFilamentTextureFormat(
+        wgpu::TextureFormat const wgpuFormat) {
+    switch (wgpuFormat) {
+        case wgpu::TextureFormat::R8Unorm:
+            return TextureFormat::R8;
+        case wgpu::TextureFormat::R8Snorm:
+            return TextureFormat::R8_SNORM;
+        case wgpu::TextureFormat::R8Uint:
+            return TextureFormat::R8UI;
+        case wgpu::TextureFormat::R8Sint:
+            return TextureFormat::R8I;
+        case wgpu::TextureFormat::Stencil8:
+            return TextureFormat::STENCIL8;
+        case wgpu::TextureFormat::R16Float:
+            return TextureFormat::R16F;
+        case wgpu::TextureFormat::R16Uint:
+            return TextureFormat::R16UI;
+        case wgpu::TextureFormat::R16Sint:
+            return TextureFormat::R16I;
+        case wgpu::TextureFormat::RG8Unorm:
+            return TextureFormat::RG8;
+        case wgpu::TextureFormat::RG8Snorm:
+            return TextureFormat::RG8_SNORM;
+        case wgpu::TextureFormat::RG8Uint:
+            return TextureFormat::RG8UI;
+        case wgpu::TextureFormat::RG8Sint:
+            return TextureFormat::RG8I;
+        case wgpu::TextureFormat::RGB9E5Ufloat:
+            return TextureFormat::RGB9_E5;
+        case wgpu::TextureFormat::Depth16Unorm:
+            return TextureFormat::DEPTH16;
+        // RGB8, SRGB8, RGB8_SNORM, RGB8UI, RGB8I and RGB16F, RGB16UI, RGB16I, RGB32F, RGB32UI,
+        // RGB32I come before RGBA8 etc. in TextureFormat and map to the same WebGPU formats.
+        case wgpu::TextureFormat::RGBA8Unorm:
+            return TextureFormat::RGB8;
+        case wgpu::TextureFormat::RGBA8UnormSrgb:
+            return TextureFormat::SRGB8;
+        case wgpu::TextureFormat::RGBA8Snorm:
+            return TextureFormat::RGB8_SNORM;
+        case wgpu::TextureFormat::RGBA8Uint:
+            return TextureFormat::RGB8UI;
+        case wgpu::TextureFormat::RGBA8Sint:
+            return TextureFormat::RGB8I;
+        case wgpu::TextureFormat::Depth24Plus:
+            return TextureFormat::DEPTH24;
+        case wgpu::TextureFormat::R32Float:
+            return TextureFormat::R32F;
+        case wgpu::TextureFormat::R32Uint:
+            return TextureFormat::R32UI;
+        case wgpu::TextureFormat::R32Sint:
+            return TextureFormat::R32I;
+        case wgpu::TextureFormat::RG16Float:
+            return TextureFormat::RG16F;
+        case wgpu::TextureFormat::RG16Uint:
+            return TextureFormat::RG16UI;
+        case wgpu::TextureFormat::RG16Sint:
+            return TextureFormat::RG16I;
+        case wgpu::TextureFormat::RG11B10Ufloat:
+            return TextureFormat::R11F_G11F_B10F;
+        case wgpu::TextureFormat::RGB10A2Unorm:
+            return TextureFormat::RGB10_A2;
+        case wgpu::TextureFormat::Depth32Float:
+            return TextureFormat::DEPTH32F;
+        case wgpu::TextureFormat::Depth24PlusStencil8:
+            return TextureFormat::DEPTH24_STENCIL8;
+        case wgpu::TextureFormat::Depth32FloatStencil8:
+            return TextureFormat::DEPTH32F_STENCIL8;
+        case wgpu::TextureFormat::RGBA16Float:
+            return TextureFormat::RGB16F;
+        case wgpu::TextureFormat::RGBA16Uint:
+            return TextureFormat::RGB16UI;
+        case wgpu::TextureFormat::RGBA16Sint:
+            return TextureFormat::RGB16I;
+        case wgpu::TextureFormat::RG32Float:
+            return TextureFormat::RG32F;
+        case wgpu::TextureFormat::RG32Uint:
+            return TextureFormat::RG32UI;
+        case wgpu::TextureFormat::RG32Sint:
+            return TextureFormat::RG32I;
+        case wgpu::TextureFormat::RGBA32Float:
+            return TextureFormat::RGB32F;
+        case wgpu::TextureFormat::RGBA32Uint:
+            return TextureFormat::RGB32UI;
+        case wgpu::TextureFormat::RGBA32Sint:
+            return TextureFormat::RGB32I;
+        case wgpu::TextureFormat::EACR11Unorm:
+            return TextureFormat::EAC_R11;
+        case wgpu::TextureFormat::EACR11Snorm:
+            return TextureFormat::EAC_R11_SIGNED;
+        case wgpu::TextureFormat::EACRG11Unorm:
+            return TextureFormat::EAC_RG11;
+        case wgpu::TextureFormat::EACRG11Snorm:
+            return TextureFormat::EAC_RG11_SIGNED;
+        case wgpu::TextureFormat::ETC2RGB8Unorm:
+            return TextureFormat::ETC2_RGB8;
+        case wgpu::TextureFormat::ETC2RGB8UnormSrgb:
+            return TextureFormat::ETC2_SRGB8;
+        case wgpu::TextureFormat::ETC2RGB8A1Unorm:
+            return TextureFormat::ETC2_RGB8_A1;
+        case wgpu::TextureFormat::ETC2RGB8A1UnormSrgb:
+            return TextureFormat::ETC2_SRGB8_A1;
+        case wgpu::TextureFormat::ETC2RGBA8Unorm:
+            return TextureFormat::ETC2_EAC_RGBA8;
+        case wgpu::TextureFormat::ETC2RGBA8UnormSrgb:
+            return TextureFormat::ETC2_EAC_SRGBA8;
+        case wgpu::TextureFormat::BC1RGBAUnorm:
+            return TextureFormat::DXT1_RGBA;
+        case wgpu::TextureFormat::BC2RGBAUnorm:
+            return TextureFormat::DXT3_RGBA;
+        case wgpu::TextureFormat::BC3RGBAUnorm:
+            return TextureFormat::DXT5_RGBA;
+        case wgpu::TextureFormat::BC1RGBAUnormSrgb:
+            return TextureFormat::DXT1_SRGBA;
+        case wgpu::TextureFormat::BC2RGBAUnormSrgb:
+            return TextureFormat::DXT3_SRGBA;
+        case wgpu::TextureFormat::BC3RGBAUnormSrgb:
+            return TextureFormat::DXT5_SRGBA;
+        case wgpu::TextureFormat::ASTC4x4Unorm:
+            return TextureFormat::RGBA_ASTC_4x4;
+        case wgpu::TextureFormat::ASTC4x4UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_4x4;
+        case wgpu::TextureFormat::ASTC5x4Unorm:
+            return TextureFormat::RGBA_ASTC_5x4;
+        case wgpu::TextureFormat::ASTC5x4UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_5x4;
+        case wgpu::TextureFormat::ASTC5x5Unorm:
+            return TextureFormat::RGBA_ASTC_5x5;
+        case wgpu::TextureFormat::ASTC5x5UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_5x5;
+        case wgpu::TextureFormat::ASTC6x5Unorm:
+            return TextureFormat::RGBA_ASTC_6x5;
+        case wgpu::TextureFormat::ASTC6x5UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_6x5;
+        case wgpu::TextureFormat::ASTC6x6Unorm:
+            return TextureFormat::RGBA_ASTC_6x6;
+        case wgpu::TextureFormat::ASTC6x6UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_6x6;
+        case wgpu::TextureFormat::ASTC8x5Unorm:
+            return TextureFormat::RGBA_ASTC_8x5;
+        case wgpu::TextureFormat::ASTC8x5UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_8x5;
+        case wgpu::TextureFormat::ASTC8x6Unorm:
+            return TextureFormat::RGBA_ASTC_8x6;
+        case wgpu::TextureFormat::ASTC8x6UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_8x6;
+        case wgpu::TextureFormat::ASTC8x8Unorm:
+            return TextureFormat::RGBA_ASTC_8x8;
+        case wgpu::TextureFormat::ASTC8x8UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_8x8;
+        case wgpu::TextureFormat::ASTC10x5Unorm:
+            return TextureFormat::RGBA_ASTC_10x5;
+        case wgpu::TextureFormat::ASTC10x5UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_10x5;
+        case wgpu::TextureFormat::ASTC10x6Unorm:
+            return TextureFormat::RGBA_ASTC_10x6;
+        case wgpu::TextureFormat::ASTC10x6UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_10x6;
+        case wgpu::TextureFormat::ASTC10x8Unorm:
+            return TextureFormat::RGBA_ASTC_10x8;
+        case wgpu::TextureFormat::ASTC10x8UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_10x8;
+        case wgpu::TextureFormat::ASTC10x10Unorm:
+            return TextureFormat::RGBA_ASTC_10x10;
+        case wgpu::TextureFormat::ASTC10x10UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_10x10;
+        case wgpu::TextureFormat::ASTC12x10Unorm:
+            return TextureFormat::RGBA_ASTC_12x10;
+        case wgpu::TextureFormat::ASTC12x10UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_12x10;
+        case wgpu::TextureFormat::ASTC12x12Unorm:
+            return TextureFormat::RGBA_ASTC_12x12;
+        case wgpu::TextureFormat::ASTC12x12UnormSrgb:
+            return TextureFormat::SRGB8_ALPHA8_ASTC_12x12;
+        case wgpu::TextureFormat::BC4RUnorm:
+            return TextureFormat::RED_RGTC1;
+        case wgpu::TextureFormat::BC4RSnorm:
+            return TextureFormat::SIGNED_RED_RGTC1;
+        case wgpu::TextureFormat::BC5RGUnorm:
+            return TextureFormat::RED_GREEN_RGTC2;
+        case wgpu::TextureFormat::BC5RGSnorm:
+            return TextureFormat::SIGNED_RED_GREEN_RGTC2;
+        case wgpu::TextureFormat::BC6HRGBUfloat:
+            return TextureFormat::RGB_BPTC_UNSIGNED_FLOAT;
+        case wgpu::TextureFormat::BC6HRGBFloat:
+            return TextureFormat::RGB_BPTC_SIGNED_FLOAT;
+        case wgpu::TextureFormat::BC7RGBAUnorm:
+            return TextureFormat::RGBA_BPTC_UNORM;
+        case wgpu::TextureFormat::BC7RGBAUnormSrgb:
+            return TextureFormat::SRGB_ALPHA_BPTC_UNORM;
+        default:
+            return TextureFormat::UNUSED;
+    }
+}
+
 [[nodiscard]] constexpr wgpu::TextureViewDimension toWebGPUTextureViewDimension(
         const SamplerType samplerType) {
     switch (samplerType) {

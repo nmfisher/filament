@@ -101,6 +101,11 @@ private:
     void createTextureCommon(Handle<HwTexture> textureHandle, SamplerType target, uint8_t levels,
             TextureFormat format, uint8_t samples, uint32_t width, uint32_t height,
             uint32_t depth, TextureUsage usage, bool asynchronous, utils::ImmutableCString&& tag);
+    // Shared by importTextureR and importTextureAsyncR, which differ only in the `asynchronous`
+    // flag and the deferred completion callback, like the create* pair above.
+    void importTextureCommon(Handle<HwTexture> textureHandle, intptr_t id, SamplerType target,
+            uint8_t levels, TextureFormat format, uint8_t samples, uint32_t width, uint32_t height,
+            uint32_t depth, TextureUsage usage, bool asynchronous, utils::ImmutableCString&& tag);
     void createTextureViewSwizzleCommon(Handle<HwTexture> textureHandle,
             Handle<HwTexture> sourceTextureHandle, TextureSwizzle r, TextureSwizzle g,
             TextureSwizzle b, TextureSwizzle a, utils::ImmutableCString&& tag);
