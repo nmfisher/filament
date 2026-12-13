@@ -52,6 +52,7 @@
 
 namespace test {
 struct SkipFrameTestPeer;
+struct WebGPUImportTextureTestPeer;
 } // namespace test
 
 namespace filament::backend {
@@ -163,6 +164,7 @@ private:
     template<typename T>
     friend class ConcreteDispatcher;
     friend struct ::test::SkipFrameTestPeer;
+    friend struct ::test::WebGPUImportTextureTestPeer;
 
 #define DECL_DRIVER_API(methodName, paramsDecl, params)                                            \
     UTILS_ALWAYS_INLINE inline void methodName(paramsDecl);
