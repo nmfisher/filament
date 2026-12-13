@@ -854,10 +854,11 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
     if (id == 0) {
         PANIC_PRECONDITION("importTexture: the id is 0, i.e. a null WGPUTexture handle");
     }
-    // One reference is held for the lifetime of the Filament texture: the wgpu::Texture held by
-    // WebGPUTexture releases it in its destructor. The creator keeps its own reference and stays
-    // in control of the texture.
-    wgpu::Texture const texture{ reinterpret_cast<WGPUTexture>(id) };
+    // The import takes over the one reference that the id carries, which the wgpu::Texture held
+    // by WebGPUTexture releases in its destructor. The creator keeps its own reference and stays
+    // in control of the texture. A refused import panics below, and this object releases the
+    // reference while unwinding.
+    wgpu::Texture texture = wgpu::Texture::Acquire(reinterpret_cast<WGPUTexture>(id));
 
 #if defined(__EMSCRIPTEN__)
     // The parameters are taken as given, as the other backends do: only the format is checked,

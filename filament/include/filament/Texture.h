@@ -333,22 +333,32 @@ public:
          *   - OpenGL: GLuint texture ID
          *   - Metal: id<MTLTexture>
          *   - WebGPU: a WGPUTexture, which must have been created on the Engine's WebGPU
-         *     device. On Emscripten, it is the integer that Dawn's Emscripten bindings return for
-         *     the JS GPUTexture in WebGPU.importJsTexture(), i.e. its index in the JS-object
-         *     handle table.
+         *     device. On Emscripten, it is the value that Dawn's Emscripten bindings return for
+         *     the JS GPUTexture in WebGPU.importJsTexture(): a 32-bit Wasm pointer, not a small
+         *     table index, so treat it as unsigned.
          *
          * With Metal, the id<MTLTexture> object should be cast to an intptr_t using
          * CFBridgingRetain to transfer ownership to Filament. Filament will release ownership of
          * the texture object when the Filament texture is destroyed.
          *
-         * With WebGPU, the texture stays owned by whoever created it: Filament takes a single
-         * reference on it for the lifetime of the Filament texture, and releases it when the
-         * Filament texture is destroyed. On Emscripten, a GPUTexture.destroy() destroys the
-         * texture for Filament too. On native builds, the texture's size, level count, format and
-         * sample count are read from the texture itself, and the builder's values are only warned
-         * about when they differ; on Emscripten they are taken as given and must be correct. In
-         * all cases the builder's width() and height() are what Texture::getWidth() and
-         * Texture::getHeight() report, and the texture must be SAMPLEABLE.
+         * With WebGPU, the import takes over one reference on the texture, and releases it when
+         * the Filament texture is destroyed. The texture itself stays owned by whoever created
+         * it, which keeps its own reference: on Emscripten, a GPUTexture.destroy() destroys the
+         * texture for Filament too. How to pass that reference:
+         *   - On Emscripten, pass the value returned by WebGPU.importJsTexture(gpuTexture). It
+         *     carries that one reference.
+         *   - On native builds, pass a handle that carries a reference you do not release
+         *     yourself, for example wgpu::Texture(tex).MoveToCHandle(): tex keeps its own
+         *     reference.
+         *   - Pass each handle to one import only. To import a texture twice, hand over two
+         *     references; on Emscripten, call WebGPU.importJsTexture() twice.
+         *   - A refused import panics; the reference is released on the way out.
+         *
+         * On native builds, the texture's size, level count, format and sample count are read
+         * from the texture itself, and the builder's values are only warned about when they
+         * differ; on Emscripten they are taken as given and must be correct. In all cases the
+         * builder's width() and height() are what Texture::getWidth() and Texture::getHeight()
+         * report, and the texture must be SAMPLEABLE.
          *
          * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~{.cpp}
          *  id <MTLTexture> metalTexture = ...

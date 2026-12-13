@@ -53,11 +53,12 @@ public:
      * Emscripten it takes them as given (the emdawnwebgpu port defines the texture getters too,
      * but the Emscripten path doesn't call them).
      *
-     * @param texture the texture to wrap. One reference is taken on it for the lifetime of this
-     *                object, which balances the release done by the wgpu::Texture in the
-     *                destructor. The texture itself stays governed by its creator, which keeps its
-     *                own reference: natively the owner of the WGPUTexture, on Emscripten the JS
-     *                GPUTexture, which a GPUTexture.destroy() destroys for Filament as well.
+     * @param texture the texture to wrap, carrying the one reference that the import takes over
+     *                (see Texture::Builder::import()): this object releases it in the destructor,
+     *                which balances the release done by the wgpu::Texture. The texture itself
+     *                stays governed by its creator, which holds its own reference: natively the
+     *                owner of the WGPUTexture, on Emscripten the JS GPUTexture, whose
+     *                GPUTexture.destroy() destroys the texture for Filament as well.
      * @param float32Filterable whether the device has the Float32Filterable feature. The create
      *                constructor queries it from the device to pick the mipmap generation strategy.
      */

@@ -308,12 +308,19 @@ protected:
         }
     }
 
+    // The id to import `texture` with: a handle that carries a reference, which the import takes
+    // over (see Texture::Builder::import()). A copy of the texture hands its reference over, the
+    // texture keeps its own.
+    static intptr_t handleCarryingAReference(wgpu::Texture const& texture) {
+        return reinterpret_cast<intptr_t>(wgpu::Texture(texture).MoveToCHandle());
+    }
+
     // Imports `texture` as a Filament texture of type `target`, kSize x kSize, with `depth` as
     // the builder's depth(): the number of array layers, slices or cubes, 1 for a cubemap.
     Handle<HwTexture> importTexture(wgpu::Texture const& texture, SamplerType const target,
             uint32_t const depth) {
-        return addCleanup(getDriverApi().importTexture(reinterpret_cast<intptr_t>(texture.Get()),
-                target, 1, TextureFormat::RGBA8, 1, kSize, kSize, depth, TextureUsage::SAMPLEABLE));
+        return addCleanup(getDriverApi().importTexture(handleCarryingAReference(texture), target, 1,
+                TextureFormat::RGBA8, 1, kSize, kSize, depth, TextureUsage::SAMPLEABLE));
     }
 
     // Renders a full-screen triangle that samples `texture` at `coordinates` (see
@@ -422,6 +429,24 @@ TEST_F(WebGPUImportTexture, ImportedTextureIsSampled) {
     expectSampledColumnColors(imported);
 }
 
+TEST_F(WebGPUImportTexture, ImportedTextureOutlivesTheImporter) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture external =
+            createTexture(device, "texture_imported_by_the_test", wgpu::TextureDimension::e2D);
+    fillColumnColors(device, external);
+
+    // The import takes over the reference that handleCarryingAReference() hands over: once the
+    // import has run, the importer can release its own reference and the texture stays alive.
+    Handle<HwTexture> const imported =
+            importTexture(external, SamplerType::SAMPLER_2D, /* depth = */ 1);
+    flushAndWait();
+    external = nullptr;
+
+    expectSampledColumnColors(imported);
+}
+
 TEST_F(WebGPUImportTexture, ImportedTextureAsyncIsSampled) {
     SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
 
@@ -434,10 +459,9 @@ TEST_F(WebGPUImportTexture, ImportedTextureAsyncIsSampled) {
     // (and warn), which the sampled result shows.
     auto& api = getDriverApi();
     bool imported = false;
-    Handle<HwTexture> const handle =
-            addCleanup(api.importTextureAsync(reinterpret_cast<intptr_t>(external.Get()),
-                    SamplerType::SAMPLER_2D, 1, TextureFormat::RGB8, 1, 4, 4, 1,
-                    TextureUsage::SAMPLEABLE, nullptr, signalCallback, &imported));
+    Handle<HwTexture> const handle = addCleanup(api.importTextureAsync(
+            handleCarryingAReference(external), SamplerType::SAMPLER_2D, 1, TextureFormat::RGB8, 1,
+            4, 4, 1, TextureUsage::SAMPLEABLE, nullptr, signalCallback, &imported));
 
     // The completion callback is fired by the driver's async job queue, which this backend only
     // makes progress on at a frame boundary, like a Renderer does every frame.
@@ -571,7 +595,7 @@ TEST_F(WebGPUImportTextureRefusalTest, OneDimensionalTexture) {
             createTexture(getWebGPUDevice(), "a_1D_texture", wgpu::TextureDimension::e1D, 1);
     ASSERT_TRUE(texture);
     expectPanic("1D WebGPU textures can't be imported", [&] {
-        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_2D, 1,
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D, 1,
                 TextureFormat::RGBA8, 1, kSize, 1, 1, TextureUsage::SAMPLEABLE);
     });
 }
@@ -582,7 +606,7 @@ TEST_F(WebGPUImportTextureRefusalTest, SamplerTypeDoesNotMatchTheTexture) {
             createTexture(getWebGPUDevice(), "a_2D_texture", wgpu::TextureDimension::e2D);
     ASSERT_TRUE(texture);
     expectPanic("doesn't match the sampler type", [&] {
-        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_3D, 1,
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_3D, 1,
                 TextureFormat::RGBA8, 1, kSize, kSize, kSize, TextureUsage::SAMPLEABLE);
     });
 }
@@ -601,7 +625,7 @@ TEST_F(WebGPUImportTextureRefusalTest, FormatWithoutFilamentEquivalent) {
     wgpu::Texture const texture = getWebGPUDevice().CreateTexture(&descriptor);
     ASSERT_TRUE(texture);
     expectPanic("BGRA8Unorm has no Filament equivalent", [&] {
-        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_2D, 1,
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D, 1,
                 TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
     });
 }
@@ -612,7 +636,7 @@ TEST_F(WebGPUImportTextureRefusalTest, CubemapWithALayerCountNotDivisibleBySix) 
             wgpu::TextureDimension::e2D, kSize, 7);
     ASSERT_TRUE(texture);
     expectPanic("needs 6 layers per cube and square faces", [&] {
-        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_CUBEMAP, 1,
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_CUBEMAP, 1,
                 TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
     });
 }
@@ -623,7 +647,7 @@ TEST_F(WebGPUImportTextureRefusalTest, CubemapWithNonSquareFaces) {
             wgpu::TextureDimension::e2D, kSize / 2, 6);
     ASSERT_TRUE(texture);
     expectPanic("needs 6 layers per cube and square faces", [&] {
-        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_CUBEMAP, 1,
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_CUBEMAP, 1,
                 TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
     });
 }
@@ -634,8 +658,8 @@ TEST_F(WebGPUImportTextureRefusalTest, MultisampledTextureAsANon2DType) {
             wgpu::TextureDimension::e2D, kSize, 1, /* samples = */ 4);
     ASSERT_TRUE(texture);
     expectPanic("can only be imported as a 2D texture", [&] {
-        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_2D_ARRAY,
-                1, TextureFormat::RGBA8, 4, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D_ARRAY, 1,
+                TextureFormat::RGBA8, 4, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
     });
 }
 
