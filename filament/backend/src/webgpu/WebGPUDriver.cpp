@@ -908,7 +908,7 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
     preferTextureValue(levels, uint8_t(texture.GetMipLevelCount()), "levels");
     preferTextureValue(samples, uint8_t(texture.GetSampleCount()), "samples");
     // Filament's depth: the layer count of a 2D array, the depth of a 3D texture, the number of
-    // cubes of a cube array, and 1 otherwise (see toArrayLayerCount()).
+    // cubes of a cube array, and 1 otherwise.
     uint32_t const textureDepth =
             target == SamplerType::SAMPLER_2D_ARRAY || target == SamplerType::SAMPLER_3D
                     ? textureLayers
@@ -918,6 +918,10 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
     if (is2D && textureLayers != 1) {
         FWGPU_LOGW << "importTexture: the WebGPU texture has " << textureLayers
                    << " layers, the 2D view only shows the first one";
+    }
+    if (target == SamplerType::SAMPLER_CUBEMAP && textureLayers != 6) {
+        FWGPU_LOGW << "importTexture: the WebGPU texture has " << textureLayers << " layers, i.e. "
+                   << textureLayers / 6 << " cubes, the cubemap view only shows the first one";
     }
     if (toWGPUTextureFormat(format) != textureFormat) {
         FWGPU_LOGW << "importTexture: the texture format "

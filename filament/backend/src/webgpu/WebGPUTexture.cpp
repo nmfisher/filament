@@ -311,7 +311,11 @@ WebGPUTexture::WebGPUTexture(wgpu::Texture texture, const SamplerType samplerTyp
           mDimension{ toWebGPUTextureViewDimension(samplerType) },
           mBlockWidth{ filament::backend::getBlockWidth(format) },
           mBlockHeight{ filament::backend::getBlockHeight(format) },
-          mArrayLayerCount{ toArrayLayerCount(samplerType, depth) },
+          // The same layer count as the create constructor: toTextureSize() makes it 6 for a
+          // cubemap and 6 x depth for a cube array, and toArrayLayerCount() 1 for the types that
+          // have no layers, where Filament's depth is something else.
+          mArrayLayerCount{ toArrayLayerCount(samplerType,
+                  toTextureSize(samplerType, width, height, depth).depthOrArrayLayers) },
           // takes one reference on the texture, see the declaration
           mTexture{ std::move(texture) },
           mSwizzle{} {

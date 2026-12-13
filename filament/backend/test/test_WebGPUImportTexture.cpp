@@ -32,11 +32,13 @@
 
 #include <utils/Panic.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -44,9 +46,12 @@
 // engine's own WebGPU device, as another renderer sharing the device would, is imported and then
 // sampled by Filament.
 //
-// The texture is kSize x kSize and each of its columns has its own color, so that every pixel of
-// the result tells which texel was sampled. Since a column has a single color, the result doesn't
-// depend on the vertical orientation, which differs between backends.
+// A 2D imported texture is kSize x kSize and each of its columns has its own color, so that every
+// pixel of the result tells which texel was sampled. Since a column has a single color, the result
+// doesn't depend on the vertical orientation, which differs between backends. The other texture
+// types (2D array, cubemap, cube array, 3D) have a single color per layer (array layer, cube face
+// or 3D slice), so that the result doesn't depend on where in the layer the shader samples, which
+// for a cube face depends on conventions: the result tells which layer was sampled instead.
 
 namespace test {
 
@@ -73,7 +78,7 @@ struct WebGPUImportTextureTestPeer {
 
 namespace {
 
-constexpr uint32_t kSize = 16;   // of the imported texture and of the render target sampling it
+constexpr uint32_t kSize = 16;   // of the imported textures and of the render target sampling them
 constexpr uint8_t kGreen = 0x40; // the green and blue of every texel
 constexpr uint8_t kBlue = 0x80;
 
@@ -87,10 +92,14 @@ std::ostream& operator<<(std::ostream& out, RGBA const& c) {
     return out << "{ " << +c.r << ", " << +c.g << ", " << +c.b << ", " << +c.a << " }";
 }
 
-// The color of column x of the imported texture: the red channel is the column index, scaled.
+// The color of column x of a 2D imported texture: the red channel is the column index, scaled.
 constexpr RGBA columnColor(uint32_t const x) {
     return { uint8_t(x * (256 / kSize)), kGreen, kBlue, 0xff };
 }
+
+// The color of a whole layer of an imported texture of another type: the red channel is the layer
+// index.
+constexpr RGBA layerColor(uint32_t const layer) { return { uint8_t(layer), kGreen, kBlue, 0xff }; }
 
 std::string const kTexturedVertexShader = R"(#version 450 core
 layout(location = 0) in vec4 mesh_position;
@@ -105,21 +114,76 @@ void main() {
 #endif
 })";
 
-std::string const kTexturedFragmentShader = R"(#version 450 core
+// Samples test_tex at {coordinates}, a GLSL expression that fits {samplerType}.
+std::string const kTexturedFragmentShaderTemplate = R"(#version 450 core
 precision mediump int; precision highp float;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 fragColor;
 
-layout(binding = 0, set = 0) uniform sampler2D test_tex;
+layout(binding = 0, set = 0) uniform {samplerType} test_tex;
 
 void main() {
-    fragColor = textureLod(test_tex, uv, 0.0);
+    fragColor = textureLod(test_tex, {coordinates}, 0.0);
 })";
+
+std::string substitute(std::string text, char const* const placeholder, char const* const value) {
+    size_t const found = text.find(placeholder);
+    if (found == std::string::npos) {
+        ADD_FAILURE() << "no " << placeholder << " in the shader template";
+        return text;
+    }
+    return text.replace(found, std::string_view(placeholder).size(), value);
+}
+
+std::string texturedFragmentShader(char const* const samplerType, char const* const coordinates) {
+    return substitute(substitute(kTexturedFragmentShaderTemplate, "{samplerType}", samplerType),
+            "{coordinates}", coordinates);
+}
+
+char const* glslSamplerType(SamplerType const samplerType) {
+    switch (samplerType) {
+        case SamplerType::SAMPLER_2D:
+        case SamplerType::SAMPLER_EXTERNAL:
+            return "sampler2D";
+        case SamplerType::SAMPLER_2D_ARRAY:
+            return "sampler2DArray";
+        case SamplerType::SAMPLER_CUBEMAP:
+            return "samplerCube";
+        case SamplerType::SAMPLER_3D:
+            return "sampler3D";
+        case SamplerType::SAMPLER_CUBEMAP_ARRAY:
+            return "samplerCubeArray";
+    }
+}
+
+DescriptorType floatDescriptorType(SamplerType const samplerType) {
+    switch (samplerType) {
+        case SamplerType::SAMPLER_2D:
+        case SamplerType::SAMPLER_EXTERNAL:
+            return DescriptorType::SAMPLER_2D_FLOAT;
+        case SamplerType::SAMPLER_2D_ARRAY:
+            return DescriptorType::SAMPLER_2D_ARRAY_FLOAT;
+        case SamplerType::SAMPLER_CUBEMAP:
+            return DescriptorType::SAMPLER_CUBE_FLOAT;
+        case SamplerType::SAMPLER_3D:
+            return DescriptorType::SAMPLER_3D_FLOAT;
+        case SamplerType::SAMPLER_CUBEMAP_ARRAY:
+            return DescriptorType::SAMPLER_CUBE_ARRAY_FLOAT;
+    }
+}
 
 void signalCallback(void* const user, AsyncCallStatus const status) {
     EXPECT_EQ(status, AsyncCallStatus::COMPLETED);
     *static_cast<bool*>(user) = true;
 }
+
+// What the read-back of a sampling test must show.
+struct ReadBack {
+    // The color of every pixel, unless perColumn.
+    RGBA color;
+    // Whether the pixel of column x must show columnColor(x) instead.
+    bool perColumn;
+};
 
 } // namespace
 
@@ -175,17 +239,23 @@ protected:
         return WebGPUImportTextureTestPeer::device(getWebGPUDriver());
     }
 
-    // A kSize x kSize RGBA8 texture on the device, that can be sampled and written to.
+    // A kSize x height RGBA8 texture on the device with `layers` layers (or slices), that can be
+    // sampled and written to.
     wgpu::Texture createTexture(wgpu::Device const& device, char const* const label,
-            wgpu::TextureDimension const dimension, uint32_t const height) const {
+            wgpu::TextureDimension const dimension, uint32_t const height = kSize,
+            uint32_t const layers = 1, uint32_t const samples = 1) const {
+        // WebGPU requires RenderAttachment on a multisampled texture.
+        wgpu::TextureUsage const usage =
+                wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst |
+                (samples > 1 ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::None);
         wgpu::TextureDescriptor const descriptor{
             .label = label,
-            .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst,
+            .usage = usage,
             .dimension = dimension,
-            .size = { kSize, height, 1 },
+            .size = { kSize, height, layers },
             .format = wgpu::TextureFormat::RGBA8Unorm,
             .mipLevelCount = 1,
-            .sampleCount = 1,
+            .sampleCount = samples,
         };
         wgpu::Texture const texture = device.CreateTexture(&descriptor);
         EXPECT_TRUE(texture);
@@ -215,9 +285,42 @@ protected:
                 &layout, &extent);
     }
 
-    // Renders a full-screen triangle that samples `texture` into a kSize x kSize render target,
-    // reads it back, and checks every pixel against columnColor().
-    void expectSampledColumnColors(Handle<HwTexture> const texture) {
+    // Writes layerColor() into each of the `layers` layers of the texture, one layer being an
+    // array layer, a cube face or a 3D slice.
+    void fillLayerColors(wgpu::Device const& device, wgpu::Texture const& texture,
+            uint32_t const layers) const {
+        std::vector<RGBA> pixels(kSize * kSize, layerColor(0));
+        for (uint32_t layer = 0; layer < layers; layer++) {
+            std::fill(pixels.begin(), pixels.end(), layerColor(layer));
+            wgpu::TexelCopyTextureInfo const destination{
+                .texture = texture,
+                .mipLevel = 0,
+                .origin = { 0, 0, layer },
+                .aspect = wgpu::TextureAspect::All,
+            };
+            wgpu::TexelCopyBufferLayout const layout{
+                .bytesPerRow = kSize * sizeof(RGBA),
+                .rowsPerImage = kSize,
+            };
+            wgpu::Extent3D const extent{ kSize, kSize, 1 };
+            device.GetQueue().WriteTexture(&destination, pixels.data(),
+                    pixels.size() * sizeof(RGBA), &layout, &extent);
+        }
+    }
+
+    // Imports `texture` as a Filament texture of type `target`, kSize x kSize, with `depth` as
+    // the builder's depth(): the number of array layers, slices or cubes, 1 for a cubemap.
+    Handle<HwTexture> importTexture(wgpu::Texture const& texture, SamplerType const target,
+            uint32_t const depth) {
+        return addCleanup(getDriverApi().importTexture(reinterpret_cast<intptr_t>(texture.Get()),
+                target, 1, TextureFormat::RGBA8, 1, kSize, kSize, depth, TextureUsage::SAMPLEABLE));
+    }
+
+    // Renders a full-screen triangle that samples `texture` at `coordinates` (see
+    // texturedFragmentShader()), reads the kSize x kSize result back, and checks every pixel
+    // against what `readBack` expects.
+    void expectSampled(Handle<HwTexture> const texture, SamplerType const samplerType,
+            char const* const coordinates, ReadBack readBack) {
         auto& api = getDriverApi();
 
         Handle<HwSwapChain> const swapChain =
@@ -237,12 +340,13 @@ protected:
         triangle.updateVertices(fullScreenVertices);
 
         filament::SamplerInterfaceBlock::SamplerInfo const samplerInfo{ "test", "tex", 0,
-            SamplerType::SAMPLER_2D, SamplerFormat::FLOAT, Precision::HIGH, false };
+            samplerType, SamplerFormat::FLOAT, Precision::HIGH, false };
         Shader const shader(api, *mCleanup,
                 ShaderConfig{ .vertexShader = kTexturedVertexShader,
-                    .fragmentShader = kTexturedFragmentShader,
+                    .fragmentShader =
+                            texturedFragmentShader(glslSamplerType(samplerType), coordinates),
                     .uniforms = {
-                        { "test_tex", DescriptorType::SAMPLER_2D_FLOAT, samplerInfo } } });
+                        { "test_tex", floatDescriptorType(samplerType), samplerInfo } } });
 
         DescriptorSetHandle const descriptorSet = shader.createDescriptorSet(api);
         api.updateDescriptorSetTexture(descriptorSet, 0, texture,
@@ -267,26 +371,40 @@ protected:
         api.draw2(0, 3, 1);
         api.endRenderPass();
 
-        // Every pixel must show the color of its column: the written color is what was sampled.
+        // Every pixel must show the expected color: it is what was sampled.
         void* const buffer = calloc(kSize * kSize, sizeof(RGBA));
         PixelBufferDescriptor descriptor(
                 buffer, kSize * kSize * sizeof(RGBA), PixelDataFormat::RGBA, PixelDataType::UBYTE,
-                [](void* const b, size_t const size, void*) {
+                [](void* const b, size_t const size, void* const user) {
+                    ReadBack* const readBack = static_cast<ReadBack*>(user);
                     RGBA const* const pixels = static_cast<RGBA const*>(b);
                     for (size_t i = 0; i < size / sizeof(RGBA); i++) {
                         uint32_t const x = i % kSize;
-                        RGBA const expected = columnColor(x);
+                        RGBA const expected =
+                                readBack->perColumn ? columnColor(x) : readBack->color;
                         RGBA const actual = pixels[i];
                         EXPECT_EQ(actual, expected) << "pixel " << i << " (column " << x << ")";
                     }
                     free(b);
                 },
-                nullptr);
+                &readBack);
         api.readPixels(renderTarget, 0, 0, kSize, kSize, std::move(descriptor));
 
         api.commit(swapChain);
         api.endFrame(0);
         flushAndWait();
+    }
+
+    // The imported 2D texture must show the color of the column of each pixel.
+    void expectSampledColumnColors(Handle<HwTexture> const texture) {
+        expectSampled(texture, SamplerType::SAMPLER_2D, "uv", { .perColumn = true });
+    }
+
+    // The imported texture of another type must show the color of the layer that `coordinates`
+    // samples.
+    void expectSampledLayerColor(Handle<HwTexture> const texture, SamplerType const samplerType,
+            char const* const coordinates, uint32_t const layer) {
+        expectSampled(texture, samplerType, coordinates, { .color = layerColor(layer) });
     }
 };
 
@@ -294,14 +412,12 @@ TEST_F(WebGPUImportTexture, ImportedTextureIsSampled) {
     SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
 
     wgpu::Device const& device = getWebGPUDevice();
-    wgpu::Texture const external = createTexture(device, "texture_imported_by_the_test",
-            wgpu::TextureDimension::e2D, kSize);
+    wgpu::Texture const external =
+            createTexture(device, "texture_imported_by_the_test", wgpu::TextureDimension::e2D);
     fillColumnColors(device, external);
 
-    auto& api = getDriverApi();
-    Handle<HwTexture> const imported = addCleanup(
-            api.importTexture(reinterpret_cast<intptr_t>(external.Get()), SamplerType::SAMPLER_2D,
-                    1, TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE));
+    Handle<HwTexture> const imported =
+            importTexture(external, SamplerType::SAMPLER_2D, /* depth = */ 1);
 
     expectSampledColumnColors(imported);
 }
@@ -310,8 +426,8 @@ TEST_F(WebGPUImportTexture, ImportedTextureAsyncIsSampled) {
     SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
 
     wgpu::Device const& device = getWebGPUDevice();
-    wgpu::Texture const external = createTexture(device, "texture_imported_by_the_test",
-            wgpu::TextureDimension::e2D, kSize);
+    wgpu::Texture const external =
+            createTexture(device, "texture_imported_by_the_test", wgpu::TextureDimension::e2D);
     fillColumnColors(device, external);
 
     // The parameters deliberately disagree with the texture: the backend must trust the texture
@@ -333,6 +449,84 @@ TEST_F(WebGPUImportTexture, ImportedTextureAsyncIsSampled) {
     EXPECT_TRUE(imported) << "importTextureAsync() didn't complete";
 
     expectSampledColumnColors(handle);
+}
+
+// The layer count of the view of an imported texture must be that of the texture type: 1 for a
+// 2D texture, the number of layers for a 2D array, 6 for a cubemap, 6 per cube for a cube array
+// and 1 for a 3D texture, which has slices rather than layers. WebGPU rejects a view otherwise.
+
+TEST_F(WebGPUImportTexture, Imported2DArrayIsSampled) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+
+    constexpr uint32_t kLayers = 4;
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture const external = createTexture(device, "a_2D_array_imported_by_the_test",
+            wgpu::TextureDimension::e2D, kSize, kLayers);
+    fillLayerColors(device, external, kLayers);
+
+    Handle<HwTexture> const imported =
+            importTexture(external, SamplerType::SAMPLER_2D_ARRAY, kLayers);
+
+    expectSampledLayerColor(imported, SamplerType::SAMPLER_2D_ARRAY, "vec3(uv, 2.0)", 2);
+}
+
+TEST_F(WebGPUImportTexture, Imported3DTextureIsSampled) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+
+    constexpr uint32_t kSlices = 4;
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture const external = createTexture(device, "a_3D_texture_imported_by_the_test",
+            wgpu::TextureDimension::e3D, kSize, kSlices);
+    fillLayerColors(device, external, kSlices);
+
+    Handle<HwTexture> const imported = importTexture(external, SamplerType::SAMPLER_3D, kSlices);
+
+    // The third slice, at the center of its depth range.
+    expectSampledLayerColor(imported, SamplerType::SAMPLER_3D, "vec3(uv, 2.5 / 4.0)", 2);
+}
+
+TEST_F(WebGPUImportTexture, ImportedCubemapIsSampled) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture const external = createTexture(device, "a_cubemap_imported_by_the_test",
+            wgpu::TextureDimension::e2D, kSize, 6);
+    fillLayerColors(device, external, 6);
+
+    Handle<HwTexture> const imported = importTexture(external, SamplerType::SAMPLER_CUBEMAP, 1);
+
+    // The +Z face is the fifth layer in WebGPU's face order (+X, -X, +Y, -Y, +Z, -Z).
+    expectSampledLayerColor(imported, SamplerType::SAMPLER_CUBEMAP, "vec3(0.0, 0.0, 1.0)", 4);
+}
+
+TEST_F(WebGPUImportTexture, ImportedCubemapShowsTheFirstCubeOnly) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+
+    // Two cubes' worth of layers imported as a single cubemap: the view shows the first cube.
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture const external = createTexture(device, "a_cubemap_imported_by_the_test",
+            wgpu::TextureDimension::e2D, kSize, 12);
+    fillLayerColors(device, external, 12);
+
+    Handle<HwTexture> const imported = importTexture(external, SamplerType::SAMPLER_CUBEMAP, 1);
+
+    expectSampledLayerColor(imported, SamplerType::SAMPLER_CUBEMAP, "vec3(0.0, 0.0, 1.0)", 4);
+}
+
+TEST_F(WebGPUImportTexture, ImportedCubeArrayIsSampled) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture const external = createTexture(device, "a_cube_array_imported_by_the_test",
+            wgpu::TextureDimension::e2D, kSize, 12);
+    fillLayerColors(device, external, 12);
+
+    Handle<HwTexture> const imported =
+            importTexture(external, SamplerType::SAMPLER_CUBEMAP_ARRAY, /* cubes = */ 2);
+
+    // The second cube's +Z face, the fifth of its six layers: the view must cover both cubes.
+    expectSampledLayerColor(imported, SamplerType::SAMPLER_CUBEMAP_ARRAY,
+            "vec4(0.0, 0.0, 1.0, 10.0)", 10);
 }
 
 
@@ -385,7 +579,7 @@ TEST_F(WebGPUImportTextureRefusalTest, OneDimensionalTexture) {
 TEST_F(WebGPUImportTextureRefusalTest, SamplerTypeDoesNotMatchTheTexture) {
     SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
     wgpu::Texture const texture =
-            createTexture(getWebGPUDevice(), "a_2D_texture", wgpu::TextureDimension::e2D, kSize);
+            createTexture(getWebGPUDevice(), "a_2D_texture", wgpu::TextureDimension::e2D);
     ASSERT_TRUE(texture);
     expectPanic("doesn't match the sampler type", [&] {
         importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_3D, 1,
@@ -409,6 +603,39 @@ TEST_F(WebGPUImportTextureRefusalTest, FormatWithoutFilamentEquivalent) {
     expectPanic("BGRA8Unorm has no Filament equivalent", [&] {
         importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_2D, 1,
                 TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+    });
+}
+
+TEST_F(WebGPUImportTextureRefusalTest, CubemapWithALayerCountNotDivisibleBySix) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    wgpu::Texture const texture = createTexture(getWebGPUDevice(), "a_2D_array_of_7_layers",
+            wgpu::TextureDimension::e2D, kSize, 7);
+    ASSERT_TRUE(texture);
+    expectPanic("needs 6 layers per cube and square faces", [&] {
+        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_CUBEMAP, 1,
+                TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+    });
+}
+
+TEST_F(WebGPUImportTextureRefusalTest, CubemapWithNonSquareFaces) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    wgpu::Texture const texture = createTexture(getWebGPUDevice(), "a_16x8_2D_array_of_6_layers",
+            wgpu::TextureDimension::e2D, kSize / 2, 6);
+    ASSERT_TRUE(texture);
+    expectPanic("needs 6 layers per cube and square faces", [&] {
+        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_CUBEMAP, 1,
+                TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+    });
+}
+
+TEST_F(WebGPUImportTextureRefusalTest, MultisampledTextureAsANon2DType) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    wgpu::Texture const texture = createTexture(getWebGPUDevice(), "a_multisampled_2D_texture",
+            wgpu::TextureDimension::e2D, kSize, 1, /* samples = */ 4);
+    ASSERT_TRUE(texture);
+    expectPanic("can only be imported as a 2D texture", [&] {
+        importTextureNow(reinterpret_cast<intptr_t>(texture.Get()), SamplerType::SAMPLER_2D_ARRAY,
+                1, TextureFormat::RGBA8, 4, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
     });
 }
 
