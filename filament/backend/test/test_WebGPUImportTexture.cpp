@@ -583,7 +583,7 @@ protected:
             statement();
             ADD_FAILURE() << "no panic, expected one about: " << message;
         } catch (utils::PreconditionPanic const& e) {
-            EXPECT_THAT(e.what(), testing::HasSubstr(message));
+            EXPECT_NE(std::string_view(e.what()).find(message), std::string_view::npos) << e.what();
         }
 #else
         EXPECT_DEATH(statement(), message);
