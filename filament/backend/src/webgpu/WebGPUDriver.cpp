@@ -845,7 +845,7 @@ void WebGPUDriver::createTextureExternalImagePlaneR(Handle<HwTexture> textureHan
 }
 
 void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const intptr_t id,
-        const SamplerType target, uint8_t levels, TextureFormat format, uint8_t samples,
+        const SamplerType target, uint8_t levels, TextureFormat format, const uint8_t samples,
         uint32_t width, uint32_t height, uint32_t depth, const TextureUsage usage,
         const bool asynchronous, utils::ImmutableCString&& tag) {
     if (id == 0) {
@@ -854,9 +854,6 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
     // Adopt the caller-provided reference; released by WebGPUTexture on destruction
     // (or on unwind if validation below panics).
     wgpu::Texture texture = wgpu::Texture::Acquire(reinterpret_cast<WGPUTexture>(id));
-
-    // Trust the texture, not the caller: its properties are read from the texture itself, and a
-    // parameter that disagrees only produces a warning.
 
     // A view must have a dimension compatible with the texture's, and Filament has no 1D texture.
     wgpu::TextureDimension const textureDimension = texture.GetDimension();
@@ -888,11 +885,25 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
     FILAMENT_CHECK_PRECONDITION(textureFilamentFormat != TextureFormat::UNUSED)
             << "importTexture: the WebGPU texture format "
             << webGPUTextureFormatToString(textureFormat) << " has no Filament equivalent";
+    // Sampling a combined format requires a single-aspect view with its own format.
+    TextureType const textureType = getTextureType(textureFilamentFormat);
+    FILAMENT_CHECK_PRECONDITION(textureType != TextureType::DEPTH_STENCIL)
+            << "importTexture: combined depth-stencil textures are unsupported";
+    FILAMENT_CHECK_PRECONDITION(texture.GetUsage() & wgpu::TextureUsage::TextureBinding)
+            << "importTexture: a sampleable WebGPU texture requires TextureBinding usage";
+
+    // FTexture validates bindings and render targets using the builder's type and sample count.
+    FILAMENT_CHECK_PRECONDITION(getTextureType(format) == textureType)
+            << "importTexture: the builder format "
+            << webGPUTextureFormatToString(toWGPUTextureFormat(format))
+            << " has a different sample type from " << webGPUTextureFormatToString(textureFormat);
+    FILAMENT_CHECK_PRECONDITION(samples == texture.GetSampleCount())
+            << "importTexture: the builder sample count " << unsigned(samples)
+            << " doesn't match the WebGPU texture's sample count " << texture.GetSampleCount();
 
     preferTextureValue(width, texture.GetWidth(), "width");
     preferTextureValue(height, texture.GetHeight(), "height");
     preferTextureValue(levels, uint8_t(texture.GetMipLevelCount()), "levels");
-    preferTextureValue(samples, uint8_t(texture.GetSampleCount()), "samples");
     // Filament's depth: the layer count of a 2D array, the depth of a 3D texture, the number of
     // cubes of a cube array, and 1 otherwise.
     uint32_t const textureDepth =
@@ -917,8 +928,7 @@ void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const in
         format = textureFilamentFormat;
     }
 
-    // The texture exists already, so nothing can be added to its usage: warn if it lacks some of
-    // what the Filament usage needs, as using the texture that way will fail later.
+    // Optional usages such as UPLOADABLE can be implicit in the builder's defaults.
     wgpu::TextureUsage const missingUsage =
             fToWGPUTextureUsage(usage, format, samples, false, false, false) & ~texture.GetUsage();
     if (missingUsage != wgpu::TextureUsage::None) {
@@ -1662,6 +1672,12 @@ void WebGPUDriver::generateMipmaps(Handle<HwTexture> textureHandle) {
         return; // nothing to do
     }
 
+    // A 2D or cubemap import can expose only the first layer or cube of a larger array.
+    // Preserve the producer's other layers. A 3D texture has depth slices instead of layers.
+    uint32_t const layerCount = texture->target == SamplerType::SAMPLER_3D
+            ? wgpuTexture.GetDepthOrArrayLayers()
+            : texture->getArrayLayerCount();
+
     const auto usage = wgpuTexture.GetUsage();
     FILAMENT_CHECK_PRECONDITION(usage & wgpu::TextureUsage::TextureBinding)
             << "Texture for mipmap generation must have TextureBinding usage.";
@@ -1671,7 +1687,7 @@ void WebGPUDriver::generateMipmaps(Handle<HwTexture> textureHandle) {
             FILAMENT_CHECK_PRECONDITION(usage & wgpu::TextureUsage::RenderAttachment)
                     << "Texture for mipmap generation via render pass blit must have "
                        "RenderAttachment usage.";
-            mRenderPassMipmapGenerator.generateMipmaps(texture->getTexture());
+            mRenderPassMipmapGenerator.generateMipmaps(wgpuTexture, layerCount);
             break;
         case WebGPUTexture::MipmapGenerationStrategy::NONE:
             FWGPU_LOGW << "Trying to generate mipmaps for a texture we already know we cannot do "
@@ -1697,7 +1713,7 @@ void WebGPUDriver::generateMipmaps(Handle<HwTexture> textureHandle) {
                 .halfPrecision = false,
                 .sourceMipLevel = 0 };
 
-            mSpdComputePassMipmapGenerator.Generate(encoder, wgpuTexture, spdConfig);
+            mSpdComputePassMipmapGenerator.Generate(encoder, wgpuTexture, spdConfig, layerCount);
             break;
     }
 }

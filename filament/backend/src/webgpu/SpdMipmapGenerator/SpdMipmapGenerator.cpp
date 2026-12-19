@@ -224,7 +224,7 @@ SPDPipeline& MipmapGenerator::GetOrCreatePipeline(const PipelineCacheKey& key) {
 
 
 void MipmapGenerator::Generate(wgpu::CommandEncoder& commandEncoder, wgpu::Texture srcTexture,
-        const SPDPassConfig& config) {
+        const SPDPassConfig& config, uint32_t const totalSrcArrayLayers) {
     if (config.numMips <= 1 || config.numMips <= config.sourceMipLevel + 1) {
         return;
     }
@@ -234,8 +234,6 @@ void MipmapGenerator::Generate(wgpu::CommandEncoder& commandEncoder, wgpu::Textu
     }
 
     PreparePipelines(srcTexture.GetFormat(), config.filter, config.halfPrecision);
-
-    uint32_t totalSrcArrayLayers = srcTexture.GetDepthOrArrayLayers();
 
     // Loop over array layer chunks
     for (uint32_t currentBaseArrayLayer = 0; currentBaseArrayLayer < totalSrcArrayLayers;

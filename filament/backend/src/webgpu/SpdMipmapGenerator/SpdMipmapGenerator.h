@@ -49,7 +49,7 @@ public:
      * sequence.
      */
     void Generate(wgpu::CommandEncoder& commandEncoder, wgpu::Texture srcTexture,
-            const SPDPassConfig& config);
+            const SPDPassConfig& config, uint32_t totalSrcArrayLayers);
 
 private:
     void generatePass(wgpu::CommandEncoder& commandEncoder, wgpu::Texture srcTexture,

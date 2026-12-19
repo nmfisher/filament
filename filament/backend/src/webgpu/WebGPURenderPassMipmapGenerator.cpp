@@ -440,14 +440,14 @@ WebGPURenderPassMipmapGenerator::getScalarSampleTypeFrom(const wgpu::TextureForm
     }
 }
 
-void WebGPURenderPassMipmapGenerator::generateMipmaps(wgpu::Texture const& texture) {
+void WebGPURenderPassMipmapGenerator::generateMipmaps(wgpu::Texture const& texture,
+        uint32_t const layerCount) {
     const uint32_t mipLevelCount{ texture.GetMipLevelCount() };
     if (mipLevelCount < 2) {
         return; // Nothing to do.
     }
     auto commandEncoder = mQueueManager->getCommandEncoder();
     wgpu::RenderPipeline const& pipeline{ getOrCreatePipelineFor(texture.GetFormat()) };
-    const uint32_t layerCount{ texture.GetDepthOrArrayLayers() };
     for (uint32_t layer = 0; layer < layerCount; layer++) {
         for (uint32_t mipLevel = 1; mipLevel < mipLevelCount; mipLevel++) {
             generateMipmap(commandEncoder, texture, pipeline, layer, mipLevel);

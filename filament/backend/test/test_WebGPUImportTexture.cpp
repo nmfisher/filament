@@ -15,23 +15,24 @@
  */
 
 #include "BackendTest.h"
-
 #include "Lifetimes.h"
 #include "Shader.h"
 #include "Skip.h"
 #include "TrianglePrimitive.h"
 
 #include "webgpu/WebGPUDriver.h"
+#include "webgpu/WebGPUTexture.h"
 #include "webgpu/WebGPUTextureHelpers.h"
+
+#include <private/backend/BackendUtils.h>
 
 #include <backend/DriverEnums.h>
 #include <backend/Handle.h>
-#include <private/backend/BackendUtils.h>
+
+#include <utils/Panic.h>
 
 #include <gtest/gtest.h>
 #include <webgpu/webgpu_cpp.h>
-
-#include <utils/Panic.h>
 
 #include <algorithm>
 #include <chrono>
@@ -64,6 +65,10 @@ using namespace filament::backend;
 struct WebGPUImportTextureTestPeer {
     static wgpu::Device const& device(WebGPUDriver const& driver) noexcept {
         return driver.mDevice;
+    }
+
+    static HwTexture const& texture(WebGPUDriver& driver, Handle<HwTexture> const handle) {
+        return *driver.handleCast<WebGPUTexture>(handle);
     }
 
     // The import, straight on the driver and outside the command stream, so that a panic leaves
@@ -491,12 +496,12 @@ TEST_F(WebGPUImportTexture, ImportedTextureAsyncIsSampled) {
             createTexture(device, "texture_imported_by_the_test", wgpu::TextureDimension::e2D);
     fillColumnColors(device, external);
 
-    // The parameters deliberately disagree with the texture: the backend must trust the texture
-    // (and warn), which the sampled result shows.
+    // R8 and RGBA8 have the same sample type but distinct WebGPU formats. Check the backend
+    // metadata directly since normalized sampling alone would also work with the wrong size.
     auto& api = getDriverApi();
     bool imported = false;
     Handle<HwTexture> const handle = addCleanup(api.importTextureAsync(
-            handleCarryingAReference(external), SamplerType::SAMPLER_2D, 1, TextureFormat::RGB8, 1,
+            handleCarryingAReference(external), SamplerType::SAMPLER_2D, 1, TextureFormat::R8, 1,
             4, 4, 1, TextureUsage::SAMPLEABLE, nullptr, signalCallback, &imported));
 
     // The completion callback is fired by the driver's async job queue, which this backend only
@@ -506,7 +511,11 @@ TEST_F(WebGPUImportTexture, ImportedTextureAsyncIsSampled) {
         flushAndWait();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    EXPECT_TRUE(imported) << "importTextureAsync() didn't complete";
+    ASSERT_TRUE(imported) << "importTextureAsync() didn't complete";
+    HwTexture const& texture = WebGPUImportTextureTestPeer::texture(getWebGPUDriver(), handle);
+    EXPECT_EQ(texture.format, TextureFormat::RGBA8);
+    EXPECT_EQ(texture.width, kSize);
+    EXPECT_EQ(texture.height, kSize);
 
     expectSampledColumnColors(handle);
 }
@@ -528,6 +537,50 @@ TEST_F(WebGPUImportTexture, Imported2DArrayIsSampled) {
             importTexture(external, SamplerType::SAMPLER_2D_ARRAY, kLayers);
 
     expectSampledLayerColor(imported, SamplerType::SAMPLER_2D_ARRAY, "vec3(uv, 2.0)", 2);
+}
+
+TEST_F(WebGPUImportTexture, MipmapsOnlyUpdateImportedLayers) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    constexpr uint32_t kLayers = 12;
+    wgpu::TextureDescriptor const descriptor{
+        .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::RenderAttachment |
+                 wgpu::TextureUsage::CopyDst,
+        .size = { kSize, kSize, kLayers },
+        .format = wgpu::TextureFormat::RGBA8Unorm,
+        .mipLevelCount = 2,
+    };
+    wgpu::Device const& device = getWebGPUDevice();
+    wgpu::Texture const texture = device.CreateTexture(&descriptor);
+    ASSERT_TRUE(texture);
+    fillLayerColors(device, texture, kLayers);
+
+    // Give the producer's mip a distinct color so that even clearing a hidden layer fails.
+    constexpr RGBA kOriginal{ 0xff, 0, 0, 0xff };
+    constexpr uint32_t kMipSize = kSize / 2;
+    std::vector<RGBA> const pixels(kMipSize * kMipSize * kLayers, kOriginal);
+    wgpu::TexelCopyTextureInfo const destination{ .texture = texture, .mipLevel = 1 };
+    wgpu::TexelCopyBufferLayout const layout{
+        .bytesPerRow = kMipSize * sizeof(RGBA), .rowsPerImage = kMipSize };
+    wgpu::Extent3D const extent{ kMipSize, kMipSize, kLayers };
+    device.GetQueue().WriteTexture(&destination, pixels.data(), pixels.size() * sizeof(RGBA),
+            &layout, &extent);
+
+    auto& api = getDriverApi();
+    auto const importView = [&](SamplerType const target, uint32_t const depth) {
+        return addCleanup(api.importTexture(handleCarryingAReference(texture), target, 2,
+                TextureFormat::RGBA8, 1, kSize, kSize, depth, TextureUsage::SAMPLEABLE));
+    };
+    // Inspect both sides of each boundary via a separate view of the entire array at mip 1.
+    constexpr auto array = SamplerType::SAMPLER_2D_ARRAY;
+    Handle<HwTexture> const fullArray = importView(array, kLayers);
+    Handle<HwTexture> const mip = addCleanup(api.createTextureView(fullArray, 1, 1));
+    api.generateMipmaps(importView(SamplerType::SAMPLER_2D, 1));
+    expectSampledLayerColor(mip, array, "vec3(uv, 0.0)", 0);
+    expectSampled(mip, array, "vec3(uv, 1.0)", { .color = kOriginal });
+
+    api.generateMipmaps(importView(SamplerType::SAMPLER_CUBEMAP, 1));
+    expectSampledLayerColor(mip, array, "vec3(uv, 5.0)", 5);
+    expectSampled(mip, array, "vec3(uv, 6.0)", { .color = kOriginal });
 }
 
 TEST_F(WebGPUImportTexture, Imported3DTextureIsSampled) {
@@ -664,6 +717,56 @@ TEST_F(WebGPUImportTextureRefusalTest, FormatWithoutFilamentEquivalent) {
     wgpu::Texture const texture = getWebGPUDevice().CreateTexture(&descriptor);
     ASSERT_TRUE(texture);
     expectPanic("BGRA8Unorm has no Filament equivalent", [&] {
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D, 1,
+                TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+    });
+}
+
+TEST_F(WebGPUImportTextureRefusalTest, MissingTextureBinding) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    wgpu::TextureDescriptor const descriptor{
+        .usage = wgpu::TextureUsage::RenderAttachment,
+        .size = { kSize, kSize, 1 },
+        .format = wgpu::TextureFormat::RGBA8Unorm,
+    };
+    wgpu::Texture const texture = getWebGPUDevice().CreateTexture(&descriptor);
+    ASSERT_TRUE(texture);
+    expectPanic("requires TextureBinding usage", [&] {
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D, 1,
+                TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+    });
+}
+
+TEST_F(WebGPUImportTextureRefusalTest, CombinedDepthStencil) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    wgpu::TextureDescriptor const descriptor{
+        .usage = wgpu::TextureUsage::TextureBinding,
+        .size = { kSize, kSize, 1 },
+        .format = wgpu::TextureFormat::Depth24PlusStencil8,
+    };
+    wgpu::Texture const texture = getWebGPUDevice().CreateTexture(&descriptor);
+    ASSERT_TRUE(texture);
+    expectPanic("combined depth-stencil", [&] {
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D, 1,
+                TextureFormat::DEPTH24_STENCIL8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+    });
+}
+
+TEST_F(WebGPUImportTextureRefusalTest, MismatchedSampleType) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    wgpu::Texture const texture =
+            createTexture(getWebGPUDevice(), "float_texture", wgpu::TextureDimension::e2D);
+    expectPanic("different sample type", [&] {
+        importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D, 1,
+                TextureFormat::RGBA8UI, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
+    });
+}
+
+TEST_F(WebGPUImportTextureRefusalTest, MismatchedSampleCount) {
+    SKIP_IF_NOT(Backend::WEBGPU, "imports a WebGPU texture");
+    wgpu::Texture const texture = createTexture(getWebGPUDevice(), "multisampled_texture",
+            wgpu::TextureDimension::e2D, kSize, 1, /* samples = */ 4);
+    expectPanic("builder sample count", [&] {
         importTextureNow(handleCarryingAReference(texture), SamplerType::SAMPLER_2D, 1,
                 TextureFormat::RGBA8, 1, kSize, kSize, 1, TextureUsage::SAMPLEABLE);
     });
