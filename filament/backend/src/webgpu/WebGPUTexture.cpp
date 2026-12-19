@@ -36,6 +36,7 @@
 #endif
 
 #include <cstdint>
+#include <utility>
 
 namespace filament::backend {
 
@@ -260,25 +261,61 @@ WebGPUTexture::WebGPUTexture(const SamplerType samplerType, const uint8_t levels
     mTexture = device.CreateTexture(&textureDescriptor);
     FILAMENT_CHECK_POSTCONDITION(mTexture)
             << "Failed to create texture for " << textureDescriptor.label;
+    initDefaultTextureView();
+}
+
+WebGPUTexture::WebGPUTexture(wgpu::Texture texture, const SamplerType samplerType,
+        const uint8_t levels, const TextureFormat format, const uint8_t samples,
+        const uint32_t width, const uint32_t height, const uint32_t depth, const TextureUsage usage,
+        const bool float32Filterable, const bool asynchronous) noexcept
+        : HwTexture{ samplerType, levels, samples, width, height, depth, format, usage,
+              asynchronous },
+          mViewFormat{ toWGPUTextureFormat(format) },
+          mMipmapGenerationStrategy{ determineMipmapGenerationStrategy(mViewFormat, samplerType,
+                  samples, levels, float32Filterable) },
+          // The format and the usage come from the texture itself, which exists already, where
+          // the create constructor derives them from the Filament parameters and the device. The
+          // usage is the texture's own: nothing can be added to it, and a view can't exceed it.
+          mWebGPUFormat{ texture.GetFormat() },
+          mAspect{ fToWGPUTextureViewAspect(usage, format) },
+          mWebGPUUsage{ texture.GetUsage() },
+          mViewUsage{ texture.GetUsage() },
+          mDimension{ toWebGPUTextureViewDimension(samplerType) },
+          mBlockWidth{ filament::backend::getBlockWidth(format) },
+          mBlockHeight{ filament::backend::getBlockHeight(format) },
+          // The same layer count as the create constructor: toTextureSize() makes it 6 for a
+          // cubemap and 6 x depth for a cube array, and toArrayLayerCount() 1 for the types that
+          // have no layers, where Filament's depth is something else.
+          mArrayLayerCount{ toArrayLayerCount(samplerType,
+                  toTextureSize(samplerType, width, height, depth).depthOrArrayLayers) },
+          // takes over the reference the import acquired, see the declaration
+          mTexture{ std::move(texture) },
+          mSwizzle{} {
+    assert_invariant(mViewFormat != wgpu::TextureFormat::Undefined &&
+                     "The format of an imported texture must have a WebGPU equivalent");
+    initDefaultTextureView();
+}
+
+void WebGPUTexture::initDefaultTextureView() noexcept {
     mDefaultTextureView = makeTextureView(mDefaultMipLevel, levels, mDefaultBaseArrayLayer,
-            mArrayLayerCount, toWebGPUTextureViewDimension(samplerType));
+            mArrayLayerCount, toWebGPUTextureViewDimension(target));
     FILAMENT_CHECK_POSTCONDITION(mDefaultTextureView)
-            << "Failed to create default texture view for " << textureDescriptor.label;
+            << "Failed to create default texture view for " << getUserTextureLabel(target);
 #if FWGPU_ENABLED(FWGPU_PRINT_SYSTEM)
     if (mViewFormat != mWebGPUFormat) {
         std::stringstream viewFormatStream;
         viewFormatStream << mViewFormat;
         std::stringstream textureFormatStream;
         textureFormatStream << mWebGPUFormat;
-        FWGPU_LOGD << "Texture '" << textureDescriptor.label << "' has view format "
+        FWGPU_LOGD << "Texture '" << getUserTextureLabel(target) << "' has view format "
                    << viewFormatStream.str() << " and texture format " << textureFormatStream.str();
     }
 #endif
 #if FWGPU_ENABLED(FWGPU_DEBUG_BIND_GROUPS)
     FWGPU_LOGD << "WebGPUTexture: wgpu handle " << mTexture.Get()
-               << " samplerType:" << to_string(samplerType)
-               << " usage flags:" << filamentTextureUsageFlagsToString(usage)
-               << " " << webGPUTextureToString(mTexture);
+               << " samplerType:" << to_string(target)
+               << " usage flags:" << filamentTextureUsageFlagsToString(usage) << " "
+               << webGPUTextureToString(mTexture);
 #endif
 }
 

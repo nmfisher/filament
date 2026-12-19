@@ -92,6 +92,18 @@ void setDefaultTargetFlags(WebGPURenderTarget& defaultRenderTarget,
     defaultRenderTarget.setTargetFlags(newTargetFlags);
 }
 
+// Logs a warning and takes the texture's value when the caller's parameter disagrees with the
+// WebGPU texture that is being imported (see importTextureCommon).
+template<typename T>
+void preferTextureValue(T& callerValue, T const textureValue, char const* const name) {
+    if (callerValue != textureValue) {
+        FWGPU_LOGW << "importTexture: " << name << ' ' << +callerValue
+                   << " doesn't match the WebGPU texture's " << +textureValue
+                   << ", the texture's is used";
+        callerValue = textureValue;
+    }
+}
+
 } // namespace
 
 // The WebGPUDriver is the main entry point for the WebGPU backend. It is responsible for
@@ -832,11 +844,115 @@ void WebGPUDriver::createTextureExternalImagePlaneR(Handle<HwTexture> textureHan
     PANIC_POSTCONDITION("External WebGPU Texture is not supported");
 }
 
+void WebGPUDriver::importTextureCommon(Handle<HwTexture> textureHandle, const intptr_t id,
+        const SamplerType target, uint8_t levels, TextureFormat format, const uint8_t samples,
+        uint32_t width, uint32_t height, uint32_t depth, const TextureUsage usage,
+        const bool asynchronous, utils::ImmutableCString&& tag) {
+    if (id == 0) {
+        PANIC_PRECONDITION("importTexture: null WGPUTexture handle");
+    }
+    // Adopt the caller-provided reference; released by WebGPUTexture on destruction
+    // (or on unwind if validation below panics).
+    wgpu::Texture texture = wgpu::Texture::Acquire(reinterpret_cast<WGPUTexture>(id));
+
+    // A view must have a dimension compatible with the texture's, and Filament has no 1D texture.
+    wgpu::TextureDimension const textureDimension = texture.GetDimension();
+    FILAMENT_CHECK_PRECONDITION(textureDimension != wgpu::TextureDimension::e1D)
+            << "importTexture: 1D WebGPU textures can't be imported";
+    FILAMENT_CHECK_PRECONDITION((target == SamplerType::SAMPLER_3D) ==
+                                (textureDimension == wgpu::TextureDimension::e3D))
+            << "importTexture: the WebGPU texture's dimension "
+            << webGPUTextureDimensionToString(textureDimension) << " doesn't match the sampler "
+            << "type " << to_string(target);
+
+    uint32_t const textureLayers = texture.GetDepthOrArrayLayers();
+    bool const isCube =
+            target == SamplerType::SAMPLER_CUBEMAP || target == SamplerType::SAMPLER_CUBEMAP_ARRAY;
+    bool const is2D = target == SamplerType::SAMPLER_2D || target == SamplerType::SAMPLER_EXTERNAL;
+    FILAMENT_CHECK_PRECONDITION(
+            !isCube || (textureLayers % 6 == 0 && texture.GetWidth() == texture.GetHeight()))
+            << "importTexture: a " << to_string(target)
+            << " needs 6 layers per cube and square faces, the WebGPU texture has " << textureLayers
+            << " layer(s) and a size of " << texture.GetWidth() << "x" << texture.GetHeight();
+    // WebGPU only allows 2D views of a multi-sampled texture.
+    FILAMENT_CHECK_PRECONDITION(texture.GetSampleCount() == 1 || is2D)
+            << "importTexture: a multi-sampled WebGPU texture can only be imported as a 2D "
+               "texture, not as a "
+            << to_string(target);
+
+    wgpu::TextureFormat const textureFormat = texture.GetFormat();
+    TextureFormat const textureFilamentFormat = toFilamentTextureFormat(textureFormat);
+    FILAMENT_CHECK_PRECONDITION(textureFilamentFormat != TextureFormat::UNUSED)
+            << "importTexture: the WebGPU texture format "
+            << webGPUTextureFormatToString(textureFormat) << " has no Filament equivalent";
+    // Sampling a combined format requires a single-aspect view with its own format.
+    TextureType const textureType = getTextureType(textureFilamentFormat);
+    FILAMENT_CHECK_PRECONDITION(textureType != TextureType::DEPTH_STENCIL)
+            << "importTexture: combined depth-stencil textures are unsupported";
+    FILAMENT_CHECK_PRECONDITION(texture.GetUsage() & wgpu::TextureUsage::TextureBinding)
+            << "importTexture: a sampleable WebGPU texture requires TextureBinding usage";
+
+    // FTexture validates bindings and render targets using the builder's type and sample count.
+    FILAMENT_CHECK_PRECONDITION(getTextureType(format) == textureType)
+            << "importTexture: the builder format "
+            << webGPUTextureFormatToString(toWGPUTextureFormat(format))
+            << " has a different sample type from " << webGPUTextureFormatToString(textureFormat);
+    FILAMENT_CHECK_PRECONDITION(samples == texture.GetSampleCount())
+            << "importTexture: the builder sample count " << unsigned(samples)
+            << " doesn't match the WebGPU texture's sample count " << texture.GetSampleCount();
+
+    preferTextureValue(width, texture.GetWidth(), "width");
+    preferTextureValue(height, texture.GetHeight(), "height");
+    preferTextureValue(levels, uint8_t(texture.GetMipLevelCount()), "levels");
+    // Filament's depth: the layer count of a 2D array, the depth of a 3D texture, the number of
+    // cubes of a cube array, and 1 otherwise.
+    uint32_t const textureDepth =
+            target == SamplerType::SAMPLER_2D_ARRAY || target == SamplerType::SAMPLER_3D
+                    ? textureLayers
+            : target == SamplerType::SAMPLER_CUBEMAP_ARRAY ? textureLayers / 6
+                                                           : 1;
+    preferTextureValue(depth, textureDepth, "depth");
+    if (is2D && textureLayers != 1) {
+        FWGPU_LOGW << "importTexture: the WebGPU texture has " << textureLayers
+                   << " layers, the 2D view only shows the first one";
+    }
+    if (target == SamplerType::SAMPLER_CUBEMAP && textureLayers != 6) {
+        FWGPU_LOGW << "importTexture: the WebGPU texture has " << textureLayers << " layers, i.e. "
+                   << textureLayers / 6 << " cubes, the cubemap view only shows the first one";
+    }
+    if (toWGPUTextureFormat(format) != textureFormat) {
+        FWGPU_LOGW << "importTexture: the texture format "
+                   << webGPUTextureFormatToString(toWGPUTextureFormat(format))
+                   << " doesn't match the WebGPU texture's "
+                   << webGPUTextureFormatToString(textureFormat) << ", the texture's is used";
+        format = textureFilamentFormat;
+    }
+
+    // Optional usages such as UPLOADABLE can be implicit in the builder's defaults.
+    wgpu::TextureUsage const missingUsage =
+            fToWGPUTextureUsage(usage, format, samples, false, false, false) & ~texture.GetUsage();
+    if (missingUsage != wgpu::TextureUsage::None) {
+        // io::hex prints the 0x prefix itself.
+        FWGPU_LOGW << "importTexture: the Filament usage " << utils::io::hex
+                   << static_cast<uint64_t>(usage) << " needs WebGPU usage flags "
+                   << static_cast<uint64_t>(missingUsage)
+                   << " that the WebGPU texture doesn't have (it has "
+                   << static_cast<uint64_t>(texture.GetUsage()) << ")" << utils::io::dec;
+    }
+
+    constructHandle<WebGPUTexture>(textureHandle, std::move(texture), target, levels, format,
+            samples, width, height, depth, usage,
+            mDevice.HasFeature(wgpu::FeatureName::Float32Filterable), asynchronous);
+    setDebugTag(textureHandle.getId(), std::move(tag));
+}
+
 void WebGPUDriver::importTextureR(Handle<HwTexture> textureHandle, const intptr_t id,
         const SamplerType target, const uint8_t levels, const TextureFormat format,
         const uint8_t samples, const uint32_t width, const uint32_t height, const uint32_t depth,
         const TextureUsage usage, utils::ImmutableCString&& tag) {
-    PANIC_POSTCONDITION("Import WebGPU Texture is not supported");
+    FWGPU_SYSTRACE_SCOPE();
+    importTextureCommon(textureHandle, id, target, levels, format, samples, width, height, depth,
+            usage, /* asynchronous = */ false, std::move(tag));
 }
 
 void WebGPUDriver::importTextureAsyncR(Handle<HwTexture> textureHandle, const intptr_t id,
@@ -844,8 +960,10 @@ void WebGPUDriver::importTextureAsyncR(Handle<HwTexture> textureHandle, const in
         const uint8_t samples, const uint32_t width, const uint32_t height, const uint32_t depth,
         const TextureUsage usage, CallbackHandler* handler, AsyncCallback callback,
         void* user, utils::ImmutableCString&& tag) {
-    PANIC_POSTCONDITION("Import WebGPU Texture is not supported");
-    // TODO: implement this.
+    FWGPU_SYSTRACE_SCOPE();
+    importTextureCommon(textureHandle, id, target, levels, format, samples, width, height, depth,
+            usage, /* asynchronous = */ true, std::move(tag));
+    deferCreationCompletionCallback(handler, callback, user);
 }
 
 void WebGPUDriver::createRenderPrimitiveR(Handle<HwRenderPrimitive> renderPrimitiveHandle,
@@ -1554,6 +1672,12 @@ void WebGPUDriver::generateMipmaps(Handle<HwTexture> textureHandle) {
         return; // nothing to do
     }
 
+    // A 2D or cubemap import can expose only the first layer or cube of a larger array.
+    // Preserve the producer's other layers. A 3D texture has depth slices instead of layers.
+    uint32_t const layerCount = texture->target == SamplerType::SAMPLER_3D
+            ? wgpuTexture.GetDepthOrArrayLayers()
+            : texture->getArrayLayerCount();
+
     const auto usage = wgpuTexture.GetUsage();
     FILAMENT_CHECK_PRECONDITION(usage & wgpu::TextureUsage::TextureBinding)
             << "Texture for mipmap generation must have TextureBinding usage.";
@@ -1563,7 +1687,7 @@ void WebGPUDriver::generateMipmaps(Handle<HwTexture> textureHandle) {
             FILAMENT_CHECK_PRECONDITION(usage & wgpu::TextureUsage::RenderAttachment)
                     << "Texture for mipmap generation via render pass blit must have "
                        "RenderAttachment usage.";
-            mRenderPassMipmapGenerator.generateMipmaps(texture->getTexture());
+            mRenderPassMipmapGenerator.generateMipmaps(wgpuTexture, layerCount);
             break;
         case WebGPUTexture::MipmapGenerationStrategy::NONE:
             FWGPU_LOGW << "Trying to generate mipmaps for a texture we already know we cannot do "
@@ -1589,7 +1713,7 @@ void WebGPUDriver::generateMipmaps(Handle<HwTexture> textureHandle) {
                 .halfPrecision = false,
                 .sourceMipLevel = 0 };
 
-            mSpdComputePassMipmapGenerator.Generate(encoder, wgpuTexture, spdConfig);
+            mSpdComputePassMipmapGenerator.Generate(encoder, wgpuTexture, spdConfig, layerCount);
             break;
     }
 }

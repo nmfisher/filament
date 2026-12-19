@@ -50,7 +50,7 @@ public:
     [[nodiscard]] static FormatCompatibility getCompatibilityFor(wgpu::TextureFormat,
             wgpu::TextureDimension, uint32_t sampleCount, bool float32Filterable);
 
-    void generateMipmaps(wgpu::Texture const&);
+    void generateMipmaps(wgpu::Texture const&, uint32_t layerCount);
 
 private:
     enum class ScalarSampleType : uint8_t {

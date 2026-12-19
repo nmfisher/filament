@@ -332,10 +332,22 @@ public:
          * The texture id is backend-specific:
          *   - OpenGL: GLuint texture ID
          *   - Metal: id<MTLTexture>
+         *   - WebGPU: WGPUTexture (created on the Engine's WGPUDevice)
          *
          * With Metal, the id<MTLTexture> object should be cast to an intptr_t using
          * CFBridgingRetain to transfer ownership to Filament. Filament will release ownership of
          * the texture object when the Filament texture is destroyed.
+         *
+         * With WebGPU, pass a WGPUTexture carrying a reference transferred to Filament (e.g. via
+         * wgpuTextureAddRef or wgpu::Texture(tex).MoveToCHandle()), similar to Metal's
+         * CFBridgingRetain. Filament releases that reference when the Filament texture is
+         * destroyed. The texture must have WGPUTextureUsage_TextureBinding and be SAMPLEABLE.
+         * The Builder's format must have the same sample type as the WGPUTexture and the sample
+         * counts must match. Combined depth-stencil formats are unsupported.
+         *
+         * The WebGPU backend uses the native dimensions, mip count, and format. Texture getters
+         * still report the Builder's values. A 2D or cubemap import of a larger array exposes
+         * only its first layer or cube, including when generating mipmaps.
          *
          * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~{.cpp}
          *  id <MTLTexture> metalTexture = ...
