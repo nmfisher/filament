@@ -320,12 +320,13 @@ public:
             FrameGraphTexture::Descriptor const& outDesc,
             RcasMode mode);
 
-    // color blitter using shaders
+    // Optional depth is for the final blit to an imported target with a depth attachment.
     FrameGraphId<FrameGraphTexture> blit(FrameGraph& fg, bool translucent,
             FrameGraphId<FrameGraphTexture> input,
             Viewport const& vp, FrameGraphTexture::Descriptor const& outDesc,
             backend::SamplerMagFilter filterMag,
-            backend::SamplerMinFilter filterMin) noexcept;
+            backend::SamplerMinFilter filterMin,
+            FrameGraphId<FrameGraphTexture> depth = {}) noexcept;
 
 #ifdef FILAMENT_ENABLE_MULTIVIEW
     // Multiview color blitter. Copies each layer of `input` into the same layer of a layered

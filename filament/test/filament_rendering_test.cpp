@@ -14,18 +14,32 @@
  * limitations under the License.
  */
 
+#include <filament/Camera.h>
 #include <filament/Engine.h>
+#include <filament/IndexBuffer.h>
+#include <filament/Material.h>
+#include <filament/MaterialInstance.h>
+#include <filament/RenderableManager.h>
 #include <filament/Renderer.h>
+#include <filament/RenderTarget.h>
 #include <filament/Scene.h>
 #include <filament/Skybox.h>
+#include <filament/Texture.h>
+#include <filament/TextureSampler.h>
+#include <filament/VertexBuffer.h>
 #include <filament/View.h>
 #include <filament/Viewport.h>
+
+#include <filamat/MaterialBuilder.h>
+#include <filamat/Package.h>
 
 #include <backend/PixelBufferDescriptor.h>
 
 #include <utils/EntityManager.h>
 
 #include <gtest/gtest.h>
+
+#include <array>
 
 using namespace filament;
 using namespace backend;
@@ -156,4 +170,130 @@ TEST_F(RenderingTest, VisibleRenderableCount) {
     EXPECT_EQ(mView->getVisibleRenderableCount(), -1);
 
     mEngine->destroy(viewB);
+}
+
+TEST_F(RenderingTest, SampleableDepthAfterFinalBlit) {
+    using Point = RenderTarget::AttachmentPoint;
+    using Usage = Texture::Usage;
+    using Mode = View::BlendMode;
+    using filamat::MaterialBuilder;
+
+    if (mEngine->getActiveFeatureLevel() == Engine::FeatureLevel::FEATURE_LEVEL_0) {
+        GTEST_SKIP() << "Depth blitting requires feature level 1";
+    }
+
+    // Draw a plane with eye distance increasing from 2 to 6 across the viewport.
+    constexpr float vertices[] = { -1, -1, -2, 1, -1, -6, 1, 1, -6, -1, 1, -2 };
+    constexpr uint16_t indices[] = { 0, 1, 2, 0, 2, 3 };
+    auto* vb = VertexBuffer::Builder().vertexCount(4).bufferCount(1)
+            .attribute(VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3)
+            .build(*mEngine);
+    vb->setBufferAt(*mEngine, 0, { vertices, sizeof(vertices) });
+    auto* ib = IndexBuffer::Builder().indexCount(6).bufferType(IndexBuffer::IndexType::USHORT)
+            .build(*mEngine);
+    ib->setBuffer(*mEngine, { indices, sizeof(indices) });
+
+    auto* color = Texture::Builder().width(16).height(16).format(Texture::InternalFormat::RGBA8)
+            .usage(Usage::COLOR_ATTACHMENT | Usage::SAMPLEABLE).build(*mEngine);
+    auto* depth = Texture::Builder().width(16).height(16).format(Texture::InternalFormat::DEPTH32F)
+            .usage(Usage::DEPTH_ATTACHMENT | Usage::SAMPLEABLE).build(*mEngine);
+    auto* target = RenderTarget::Builder().texture(Point::COLOR, color).texture(Point::DEPTH, depth)
+            .build(*mEngine);
+    mView->setRenderTarget(target);
+    mScene->setSkybox(nullptr);
+
+    // Sample both attachments in a second view in the same frame. Green confirms the readout
+    // ran and blue checks that the default material's gray survived the blit.
+    MaterialBuilder::init();
+    MaterialBuilder builder;
+    builder.name("ReadDepth")
+            .targetApi(filamat::targetApiFromBackend(mEngine->getBackend()))
+            .platform(MaterialBuilder::Platform::ALL)
+            .optimization(MaterialBuilder::Optimization::NONE)
+            .shading(Shading::UNLIT)
+            .parameter("color", MaterialBuilder::SamplerType::SAMPLER_2D)
+            .parameter("depth", MaterialBuilder::SamplerType::SAMPLER_2D,
+                    MaterialBuilder::SamplerFormat::FLOAT,
+                    MaterialBuilder::ParameterPrecision::HIGH, false)
+            .material(R"(
+                void material(inout MaterialInputs m) {
+                    prepareMaterial(m);
+                    vec2 uv = uvToRenderTargetUV(getNormalizedViewportCoord().xy);
+                    float z = textureLod(materialParams_depth, uv, 0.0).r;
+                    m.baseColor = vec4(z, 1.0, textureLod(materialParams_color, uv, 0.0).r, 1.0);
+                }
+            )");
+    filamat::Package const package = builder.build(mEngine->getJobSystem());
+    MaterialBuilder::shutdown();
+    ASSERT_TRUE(package.isValid());
+    auto* material = Material::Builder()
+            .package(package.getData(), package.getSize()).build(*mEngine);
+    auto* instance = material->createInstance();
+    TextureSampler const sampler(TextureSampler::MagFilter::NEAREST);
+    instance->setParameter("depth", depth, sampler);
+    instance->setParameter("color", color, sampler);
+    auto* readScene = mEngine->createScene();
+    auto* readView = mEngine->createView();
+    readView->setScene(readScene);
+    readView->setCamera(mCamera);
+    readView->setViewport({ 0, 0, 16, 16 });
+    readView->setPostProcessingEnabled(false);
+
+    auto& em = utils::EntityManager::get();
+    auto const plane = em.create();
+    auto const readout = em.create();
+    RenderableManager::Builder quad(1);
+    quad.boundingBox({ { 0, 0, -4 }, { 1, 1, 2 } })
+            .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib);
+    quad.build(*mEngine, plane);
+    quad.material(0, instance).build(*mEngine, readout);
+    mScene->addEntity(plane);
+    readScene->addEntity(readout);
+
+    double far = 8.0;
+    for (auto mode : { Mode::OPAQUE, Mode::TRANSLUCENT }) {
+        for (bool msaa : { false, true }) {
+            SCOPED_TRACE(testing::Message() << "translucent=" << (mode == Mode::TRANSLUCENT)
+                    << " msaa=" << msaa);
+            // Change the projection so that retaining a previous frame's depth also fails.
+            far += 2.0;
+            mCamera->setProjection(Camera::Projection::ORTHO, -1, 1, -1, 1, 0.1, far);
+            mView->setBlendMode(mode);
+            mView->setMultiSampleAntiAliasingOptions({ msaa, 4, false });
+
+            std::array<uint8_t, 16 * 16 * 4> pixels{};
+            ASSERT_TRUE(mRenderer->beginFrame(mSurface));
+            mRenderer->render(mView);
+            mRenderer->render(readView);
+            mRenderer->readPixels(0, 0, 16, 16, { pixels.data(), pixels.size(),
+                    PixelDataFormat::RGBA, PixelDataType::UBYTE });
+            mRenderer->endFrame();
+            mEngine->flushAndWait();
+
+            for (int x : { 2, 13 }) {
+                int const i = (8 * 16 + x) * 4;
+                double const distance = 2.0 + 4.0 * (x + 0.5) / 16.0;
+                EXPECT_EQ(pixels[i + 1], 255);
+                EXPECT_NEAR(pixels[i + 2], 204, 2);
+                // Allow one subpixel sample offset for MSAA and 8-bit quantization.
+                EXPECT_NEAR(pixels[i] / 255.0, (far - distance) / (far - 0.1), 0.02);
+            }
+        }
+    }
+
+    mScene->remove(plane);
+    mEngine->destroy(readView);
+    mEngine->destroy(readScene);
+    for (auto entity : { plane, readout }) {
+        mEngine->destroy(entity);
+        em.destroy(entity);
+    }
+    mEngine->destroy(instance);
+    mEngine->destroy(material);
+    mEngine->destroy(vb);
+    mEngine->destroy(ib);
+    mView->setRenderTarget(nullptr);
+    mEngine->destroy(target);
+    mEngine->destroy(depth);
+    mEngine->destroy(color);
 }

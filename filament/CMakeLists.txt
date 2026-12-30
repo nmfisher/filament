@@ -279,6 +279,7 @@ set(MATERIAL_SRCS
         src/materials/antiAliasing/fxaa/fxaa.mat
         src/materials/antiAliasing/taa/taa.mat
         src/materials/blitArray.mat
+        src/materials/blitColorAndDepth.mat
         src/materials/blitDepth.mat
         src/materials/blitLow.mat
         src/materials/clearDepth.mat

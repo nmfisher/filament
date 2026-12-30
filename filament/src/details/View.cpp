@@ -1645,7 +1645,6 @@ void FView::setMultiSampleAntiAliasingOptions(MultiSampleAntiAliasingOptions opt
     if (mFeatureLevel >= FeatureLevel::FEATURE_LEVEL_1) {
         options.sampleCount = uint8_t(options.sampleCount < 1u ? 1u : options.sampleCount);
         mMultiSampleAntiAliasingOptions = options;
-        assert_invariant(!options.enabled || !mRenderTarget || !mRenderTarget->hasSampleableDepth());
     }
 }
 
