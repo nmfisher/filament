@@ -1767,6 +1767,9 @@ void FRenderer::renderJob(DriverApi& driver, LinearAllocatorArena& arena, FView&
      *       some (but not all) of those limitations. For instance we could use MRTs.
      */
 
+    bool const displayMotionVectors = engine.debug.renderer.display_motion_vectors &&
+            view.isMotionVectorsActive();
+    bool const displayShadowTexture = engine.debug.shadowmap.display_shadow_texture;
     if (mightNeedFinalBlit) {
         assert_invariant(!scaled);
         // Determine if our `input` is in fact the output of the color pass, in which case
@@ -1793,17 +1796,27 @@ void FRenderer::renderJob(DriverApi& driver, LinearAllocatorArena& arena, FView&
             } else
 #endif
             {
+                // With an intermediate color pass the imported target never sees scene depth.
+                // Sample the resolved depth only when the caller requested it. This also keeps
+                // the resolve pass alive on backends without automatic depth resolve.
+                bool const copyDepth = customRenderTarget && !hasPostProcess &&
+                        !isRenderingMultiview && customRenderTarget->hasSampleableDepth() &&
+                        engine.hasFeatureLevel(FeatureLevel::FEATURE_LEVEL_1) &&
+                        !displayMotionVectors && !displayShadowTexture &&
+                        // The shader resolve cannot read multisampled depth-stencil.
+                        !(view.isStencilBufferEnabled() && msaaSampleCount > 1 &&
+                                !mIsAutoDepthResolveSupported);
                 input = ppm.blit(fg, blendModeTranslucent, input, xvp, {
                                 .width = vp.width, .height = vp.height,
                                 .format = colorGradingConfig.ldrFormat },
-                        SamplerMagFilter::NEAREST, SamplerMinFilter::NEAREST);
+                        SamplerMagFilter::NEAREST, SamplerMinFilter::NEAREST,
+                        copyDepth ? depth : FrameGraphId<FrameGraphTexture>{});
             }
         }
     }
 
     // Debug: motion vectors visualization, see FRenderer::FRenderer()
-    if (UTILS_UNLIKELY(engine.debug.renderer.display_motion_vectors &&
-                       view.isMotionVectorsActive())) {
+    if (UTILS_UNLIKELY(displayMotionVectors)) {
         auto const objectMotionVectors = blackboard.get<FrameGraphTexture>("objectMotionVectors");
         input = ppm.debugDisplayMotionVectors(fg, input, depth, objectMotionVectors,
                 motionVectorsSvp, motionVectorsXvp, view.getFrameHistory(),
@@ -1811,7 +1824,7 @@ void FRenderer::renderJob(DriverApi& driver, LinearAllocatorArena& arena, FView&
                 engine.debug.renderer.display_motion_vectors_scale);
     }
 
-    if (UTILS_UNLIKELY(engine.debug.shadowmap.display_shadow_texture)) {
+    if (UTILS_UNLIKELY(displayShadowTexture)) {
         auto shadowmap = blackboard.get<FrameGraphTexture>("shadowmap");
         input = ppm.debugDisplayShadowTexture(fg, input, shadowmap,
                 engine.debug.shadowmap.display_shadow_texture_scale,

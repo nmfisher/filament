@@ -318,6 +318,7 @@ static const PostProcessManager::StaticMaterialInfo sMaterialListFeatureLevel0[]
 
 static const PostProcessManager::StaticMaterialInfo sMaterialList[] = {
         { "blitArray",                  MATERIAL(MATERIALS, BLITARRAY) },
+        { "blitColorAndDepth",          MATERIAL(MATERIALS, BLITCOLORANDDEPTH) },
         { "blitDepth",                  MATERIAL(MATERIALS, BLITDEPTH) },
 #ifdef FILAMENT_ENABLE_MULTIVIEW
         { "blitMultiview",              MATERIAL(MATERIALS, BLITMULTIVIEW) },
@@ -3893,19 +3894,24 @@ FrameGraphId<FrameGraphTexture> PostProcessManager::blit(FrameGraph& fg, bool co
         FrameGraphId<FrameGraphTexture> const input,
         filament::Viewport const& vp, FrameGraphTexture::Descriptor const& outDesc,
         SamplerMagFilter filterMag,
-        SamplerMinFilter filterMin) noexcept {
+        SamplerMinFilter filterMin, FrameGraphId<FrameGraphTexture> const depth) noexcept {
 
     uint32_t const layer = fg.getSubResourceDescriptor(input).layer;
     float const levelOfDetail = fg.getSubResourceDescriptor(input).level;
 
     struct QuadBlitData {
         FrameGraphId<FrameGraphTexture> input;
+        FrameGraphId<FrameGraphTexture> depth;
         FrameGraphId<FrameGraphTexture> output;
     };
 
     auto const& ppQuadBlit = fg.addPass<QuadBlitData>("blitting",
             [&](FrameGraph::Builder& builder, auto& data) {
                 data.input = builder.sample(input);
+                if (depth) {
+                    // The imported render target supplies the destination depth attachment.
+                    data.depth = builder.sample(depth);
+                }
                 data.output = builder.createTexture("blit output", outDesc);
                 data.output = builder.write(data.output,
                         FrameGraphTexture::Usage::COLOR_ATTACHMENT);
@@ -3924,8 +3930,8 @@ FrameGraphId<FrameGraphTexture> PostProcessManager::blit(FrameGraph& fg, bool co
                 // --------------------------------------------------------------------------------
                 // set uniforms
 
-                PostProcessMaterial const& material =
-                        getPostProcessMaterial(layer ? "blitArray" : "blitLow");
+                PostProcessMaterial const& material = getPostProcessMaterial(
+                        data.depth ? "blitColorAndDepth" : (layer ? "blitArray" : "blitLow"));
                 FMaterial const* const ma = material.getMaterial(mEngine);
                 auto* mi = getMaterialInstance(driver, ma);
                 mi->setParameter("color", color, SamplerParams{
@@ -3938,7 +3944,15 @@ FrameGraphId<FrameGraphTexture> PostProcessManager::blit(FrameGraph& fg, bool co
                         float(vp.width)  / inputDesc.width,
                         float(vp.height) / inputDesc.height
                 });
-                mi->setParameter("levelOfDetail", levelOfDetail);
+                if (data.depth) {
+                    assert_invariant(!layer && levelOfDetail == 0);
+                    mi->setParameter("depth", resources.getTexture(data.depth), SamplerParams{
+                            .filterMag = SamplerMagFilter::NEAREST,
+                            .filterMin = SamplerMinFilter::NEAREST
+                    });
+                } else {
+                    mi->setParameter("levelOfDetail", levelOfDetail);
+                }
                 if (layer) {
                     mi->setParameter("layerIndex", layer);
                 }

@@ -102,6 +102,12 @@ public:
          * Usage::SAMPLEABLE must be set on the DEPTH attachment, otherwise the content of the
          * DEPTH buffer may be discarded.
          *
+         * At feature level 1 or higher, with post-processing disabled, the final blit also
+         * writes scene depth to a sampleable DEPTH attachment for translucent Views and View
+         * MSAA. This requires backend support for resolving the source depth format when
+         * multisampling. The selected sample can vary by backend. This path excludes multiview
+         * rendering and debug visualizations that replace the final image.
+         *
          * @param attachment The attachment point of the texture.
          * @param texture The associated texture object.
          * @return A reference to this Builder for chaining calls.
